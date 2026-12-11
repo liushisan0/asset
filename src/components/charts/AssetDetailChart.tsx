@@ -125,6 +125,7 @@ export default function AssetDetailChart({
   priceHistoryRef.current = holding.priceHistory;
   const [candles, setCandles] = useState<CandlePoint[]>([]);
   const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
   const [isFallbackData, setIsFallbackData] = useState(false);
   const [hoveredCandle, setHoveredCandle] = useState<CandlePoint | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -148,6 +149,7 @@ export default function AssetDetailChart({
       return;
     }
 
+    loadingRef.current = true;
     setLoading(true);
     requestKlines(holding.symbol, holding.category, period, fqMode)
       .then((data) => {
@@ -175,6 +177,7 @@ export default function AssetDetailChart({
         onCandlesLoaded?.(fallback);
       })
       .finally(() => {
+        loadingRef.current = false;
         if (active) setLoading(false);
       });
 
@@ -500,7 +503,7 @@ export default function AssetDetailChart({
   useEffect(() => {
     const series = mainSeriesRef.current;
     const last = lastCandleRef.current;
-    if (!series || !last || fqMode === "hfq") return;
+    if (!series || !last || loadingRef.current || fqMode === "hfq") return;
     if (holding.currentPrice <= 0) return;
 
     const updated: CandlePoint = {

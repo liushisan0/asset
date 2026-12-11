@@ -17,6 +17,7 @@ import {
   Currency,
 } from "@/types/asset";
 import { CATEGORY_META } from "@/lib/finance";
+import DarkSelect from "@/components/DarkSelect";
 
 interface SyncLedgerModalProps {
   open: boolean;
@@ -324,10 +325,11 @@ export default function SyncLedgerModal({
                   <label className="block text-[11px] text-zinc-400 mb-1">
                     资产类别
                   </label>
-                  <select
+                  <DarkSelect
+                    fullWidth
+                    align="left"
                     value={category}
-                    onChange={(e) => {
-                      const next = e.target.value as AssetCategory;
+                    onChange={(next) => {
                       setCategory(next);
                       if (next === "US_STOCK" || next === "CRYPTO") {
                         setCurrency("USD");
@@ -337,44 +339,45 @@ export default function SyncLedgerModal({
                         setCurrency("CNY");
                       }
                     }}
-                    className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-2 text-xs text-zinc-100"
-                  >
-                    {Object.entries(CATEGORY_META).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={Object.entries(CATEGORY_META).map(([k, v]) => ({
+                      value: k as AssetCategory,
+                      label: v.label,
+                    }))}
+                    className="bg-black border-white/10 py-2"
+                  />
                 </div>
                 <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">
                     币种
                   </label>
-                  <select
+                  <DarkSelect
+                    fullWidth
+                    align="left"
                     value={currency}
-                    onChange={(e) => setCurrency(e.target.value as Currency)}
-                    className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-2 text-xs text-zinc-100"
-                  >
-                    <option value="CNY">CNY</option>
-                    <option value="USD">USD</option>
-                    <option value="HKD">HKD</option>
-                  </select>
+                    onChange={setCurrency}
+                    options={[
+                      { value: "CNY", label: "CNY" },
+                      { value: "USD", label: "USD" },
+                      { value: "HKD", label: "HKD" },
+                    ]}
+                    className="bg-black border-white/10 py-2"
+                  />
                 </div>
                 <div className="col-span-2 sm:col-span-1">
                   <label className="block text-[11px] text-zinc-400 mb-1">
                     账户
                   </label>
-                  <select
+                  <DarkSelect
+                    fullWidth
+                    align="left"
                     value={accountId}
-                    onChange={(e) => setAccountId(e.target.value)}
-                    className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-2 text-xs text-zinc-100"
-                  >
-                    {accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setAccountId}
+                    options={accounts.map((acc) => ({
+                      value: acc.id,
+                      label: acc.name,
+                    }))}
+                    className="bg-black border-white/10 py-2"
+                  />
                 </div>
               </div>
 

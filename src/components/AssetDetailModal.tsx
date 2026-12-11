@@ -35,6 +35,7 @@ import AssetDetailChart, {
 } from "@/components/charts/AssetDetailChart";
 import RollingNumber from "@/components/RollingNumber";
 import AssetIcon from "@/components/AssetIcon";
+import DarkSelect from "@/components/DarkSelect";
 
 interface AssetDetailModalProps {
   item: ComputedHolding | null;
@@ -388,22 +389,16 @@ export default function AssetDetailModal({
             </div>
 
             {isStock && (
-              <button
-                type="button"
-                onClick={() =>
-                  setFqMode((prev) =>
-                    prev === "qfq" ? "none" : prev === "none" ? "hfq" : "qfq"
-                  )
-                }
-                title="切换复权模式"
-                className="px-3 py-1 rounded-full text-[11px] font-medium text-zinc-300 bg-white/5 hover:bg-white/10 whitespace-nowrap"
-              >
-                {fqMode === "qfq"
-                  ? "前复权"
-                  : fqMode === "none"
-                  ? "不复权"
-                  : "后复权"}
-              </button>
+              <DarkSelect
+                value={fqMode}
+                onChange={setFqMode}
+                options={[
+                  { value: "qfq", label: "前复权" },
+                  { value: "none", label: "不复权" },
+                  { value: "hfq", label: "后复权" },
+                ]}
+                className="rounded-full bg-white/5 hover:bg-white/10 border-white/10 px-3 py-1 text-[11px] font-medium text-zinc-200"
+              />
             )}
           </div>
 

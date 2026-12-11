@@ -18,6 +18,11 @@ const klinesCache = new Map<
   { candles: CandlePoint[]; expiresAt: number }
 >();
 
+const usHfqMultiplierCache = new Map<
+  string,
+  { factor: number; expiresAt: number }
+>();
+
 function sanitizeCandles(raw: CandlePoint[]): CandlePoint[] {
   const byTime = new Map<string, CandlePoint>();
   for (const c of raw) {
@@ -76,6 +81,19 @@ function aggregateByYear(monthly: CandlePoint[]): CandlePoint[] {
   return sanitizeCandles(out);
 }
 
+function isBenchmarkIndexSymbol(symbol: string): boolean {
+  const clean = symbol.trim().toUpperCase();
+  return (
+    clean === "000300.SH" ||
+    clean === "SH000300" ||
+    clean === "HSI" ||
+    clean === "HKHSI" ||
+    clean === "SPX" ||
+    clean === "US.INX" ||
+    clean === ".INX"
+  );
+}
+
 function getTencentKlineCodes(
   symbol: string,
   category: AssetCategory
@@ -83,7 +101,6 @@ function getTencentKlineCodes(
   const clean = symbol.trim().toUpperCase();
   if (!clean) return [];
 
-  // Explicit index codes (for benchmark comparison)
   if (clean === "000300.SH" || clean === "SH000300") return ["sh000300"];
   if (clean === "HSI" || clean === "HKHSI") return ["hkHSI"];
   if (clean === "SPX" || clean === "US.INX" || clean === ".INX")
@@ -107,25 +124,48 @@ function getTencentKlineCodes(
   if (category === "US_STOCK") {
     const base = clean.replace(/\.US$/i, "").replace(/\.(OQ|N|AM|A)$/i, "");
     if (!base) return [];
-    // Tencent US kline endpoint works reliably with exchange suffix (.OQ NASDAQ, .N NYSE, .AM AMEX)
     return [`us${base}.OQ`, `us${base}.N`, `us${base}.AM`, `us${base}`];
   }
 
   return [];
 }
 
+function getTencentEndpointPath(
+  category: AssetCategory,
+  fq: AdjustMode,
+  isIndex: boolean
+): string {
+  // Tencent splits HK & US adjusted endpoints into hkfqkline / usfqkline,
+  // while unadjusted ("none") and A-shares use fqkline.
+  if (isIndex || fq === "none" || category === "A_SHARE") {
+    return "fqkline/get";
+  }
+  if (category === "HK_STOCK") {
+    return "hkfqkline/get";
+  }
+  if (category === "US_STOCK") {
+    return fq === "qfq" ? "usfqkline/get" : "fqkline/get";
+  }
+  return "fqkline/get";
+}
+
 async function fetchTencentKlinesByCode(
   code: string,
+  category: AssetCategory,
   period: KlinePeriod,
   fq: AdjustMode,
+  isIndex: boolean,
   limitOverride?: number
 ): Promise<CandlePoint[]> {
   const tencentPeriod = period === "year" ? "month" : period;
   const limit =
     limitOverride ??
     (period === "year" ? 240 : period === "day" ? 260 : 180);
-  const fqParam = fq === "none" ? "" : fq;
-  const url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${encodeURIComponent(
+
+  const effectiveFq = isIndex ? "none" : fq;
+  const endpoint = getTencentEndpointPath(category, effectiveFq, isIndex);
+  const fqParam = effectiveFq === "none" ? "" : effectiveFq;
+  const url = `https://web.ifzq.gtimg.cn/appstock/app/${endpoint}?param=${encodeURIComponent(
     `${code},${tencentPeriod},,,${limit},${fqParam}`
   )}`;
 
@@ -141,11 +181,10 @@ async function fetchTencentKlinesByCode(
     const entry = json?.data?.[code];
     if (!entry) return [];
 
-    // Tencent returns qfqday / hfqday / day (or fallback to unprefixed for HK/US)
     const candidateKeys =
-      fq === "none"
+      effectiveFq === "none"
         ? [tencentPeriod]
-        : [`${fq}${tencentPeriod}`, tencentPeriod];
+        : [`${effectiveFq}${tencentPeriod}`, tencentPeriod];
 
     let rows: unknown[] | null = null;
     for (const k of candidateKeys) {
@@ -177,6 +216,37 @@ async function fetchTencentKlinesByCode(
   } catch {
     return [];
   }
+}
+
+async function getUsHfqMultiplier(code: string): Promise<number> {
+  const cached = usHfqMultiplierCache.get(code);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.factor;
+  }
+
+  try {
+    const [qfqMonths, noneMonths] = await Promise.all([
+      fetchTencentKlinesByCode(code, "US_STOCK", "month", "qfq", false, 240),
+      fetchTencentKlinesByCode(code, "US_STOCK", "month", "none", false, 240),
+    ]);
+    const noneByTime = new Map(noneMonths.map((c) => [c.time, c.close]));
+    for (const q of qfqMonths) {
+      const rawClose = noneByTime.get(q.time);
+      if (rawClose && q.close > 0) {
+        const factor = rawClose / q.close;
+        if (Number.isFinite(factor) && factor > 0.1 && factor < 500) {
+          usHfqMultiplierCache.set(code, {
+            factor,
+            expiresAt: Date.now() + 10 * 60 * 1000,
+          });
+          return factor;
+        }
+      }
+    }
+  } catch {
+    // Fallback to 1
+  }
+  return 1;
 }
 
 function fqtFromMode(fq: AdjustMode): string {
@@ -231,7 +301,9 @@ async function fetchEastmoneyKlines(
 ): Promise<CandlePoint[]> {
   const klt = kltFromPeriod(period);
   const fqt = fqtFromMode(fq);
-  const limit = limitOverride ?? (period === "year" ? 240 : period === "day" ? 260 : 180);
+  const limit =
+    limitOverride ??
+    (period === "year" ? 240 : period === "day" ? 260 : 180);
   const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(
     secid
   )}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56&klt=${klt}&fqt=${fqt}&end=20500101&lmt=${limit}`;
@@ -343,27 +415,66 @@ export async function fetchKlinesDirectly(
   }
 
   let candles: CandlePoint[] = [];
+  const isIndex = isBenchmarkIndexSymbol(symbol);
 
   if (
     category === "A_SHARE" ||
     category === "US_STOCK" ||
     category === "HK_STOCK"
   ) {
-    // 1. Primary: Tencent Finance (works across A/HK/US and never drops keep-alive sockets)
     const tencentCodes = getTencentKlineCodes(symbol, category);
     let bestTencent: CandlePoint[] = [];
+    let bestCode = tencentCodes[0] ?? "";
+
+    // For US backward adjust (hfq), Tencent usfqkline only offers qfq,
+    // so fetch qfq and multiply by cumulative split/dividend factor from 20Y monthly ratio
+    const queryFq: AdjustMode =
+      category === "US_STOCK" && fq === "hfq" && !isIndex ? "qfq" : fq;
+
     for (const code of tencentCodes) {
-      const pts = await fetchTencentKlinesByCode(code, period, fq);
+      const pts = await fetchTencentKlinesByCode(
+        code,
+        category,
+        period,
+        queryFq,
+        isIndex
+      );
       if (pts.length > bestTencent.length) {
         bestTencent = pts;
+        bestCode = code;
       }
       if (pts.length >= 8) break;
+    }
+
+    if (
+      category === "US_STOCK" &&
+      fq === "hfq" &&
+      !isIndex &&
+      bestTencent.length > 0 &&
+      bestCode
+    ) {
+      const factor = await getUsHfqMultiplier(bestCode);
+      if (Math.abs(factor - 1) > 0.001) {
+        bestTencent = bestTencent.map((c) => ({
+          ...c,
+          open: Number((c.open * factor).toFixed(4)),
+          high: Number((c.high * factor).toFixed(4)),
+          low: Number((c.low * factor).toFixed(4)),
+          close: Number((c.close * factor).toFixed(4)),
+        }));
+      }
     }
 
     // If QFQ stripped all historical years on long-horizon year charts, fallback to unadjusted
     if (bestTencent.length < 3 && fq === "qfq" && period === "year") {
       for (const code of tencentCodes) {
-        const pts = await fetchTencentKlinesByCode(code, period, "none");
+        const pts = await fetchTencentKlinesByCode(
+          code,
+          category,
+          period,
+          "none",
+          isIndex
+        );
         if (pts.length > bestTencent.length) {
           bestTencent = pts;
         }
@@ -373,7 +484,7 @@ export async function fetchKlinesDirectly(
 
     candles = bestTencent;
 
-    // 2. Fallback: Eastmoney if Tencent returned sparse data
+    // Fallback: Eastmoney if Tencent returned sparse data
     if (candles.length < 3) {
       const secids = getEastmoneySecids(symbol, category);
       for (const secid of secids) {

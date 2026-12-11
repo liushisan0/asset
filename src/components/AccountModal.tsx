@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { Currency, PortfolioState } from "@/types/asset";
 import { isNativeApp } from "@/lib/httpClient";
+import DarkSelect from "@/components/DarkSelect";
 
 export interface AuthUser {
   id: string;
@@ -509,17 +510,18 @@ export default function AccountModal({
           <div className="flex items-center justify-between">
             <span className="text-zinc-400">实盘自动刷新间隔</span>
             <div className="flex items-center gap-2">
-              <select
+              <DarkSelect
                 value={autoRefreshSec}
-                onChange={(e) => onChangeAutoRefresh(Number(e.target.value))}
-                className="bg-[#141418] border border-white/15 rounded-lg px-2.5 py-1.5 text-zinc-100"
-              >
-                <option value={2}>极速 2 秒</option>
-                <option value={5}>每 5 秒</option>
-                <option value={15}>每 15 秒</option>
-                <option value={30}>每 30 秒</option>
-                <option value={0}>仅手动</option>
-              </select>
+                onChange={onChangeAutoRefresh}
+                options={[
+                  { value: 2, label: "极速 2 秒" },
+                  { value: 5, label: "每 5 秒" },
+                  { value: 15, label: "每 15 秒" },
+                  { value: 30, label: "每 30 秒" },
+                  { value: 0, label: "仅手动" },
+                ]}
+                className="min-w-[104px]"
+              />
               <button
                 type="button"
                 onClick={onManualQuoteRefresh}
