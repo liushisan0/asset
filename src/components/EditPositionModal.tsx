@@ -33,6 +33,8 @@ export default function EditPositionModal({
   const [costStr, setCostStr] = useState("");
   const [openDate, setOpenDate] = useState("");
   const initializedAssetIdRef = useRef<string | null>(null);
+  const qtyInputRef = useRef<HTMLInputElement | null>(null);
+  const costInputRef = useRef<HTMLInputElement | null>(null);
 
   // Only initialize form fields when opening a modal or switching to a different asset,
   // never overwrite user typing on incoming live WS/quote ticks.
@@ -46,8 +48,10 @@ export default function EditPositionModal({
       return;
     }
     initializedAssetIdRef.current = currentItemId;
-    setQuantityStr(String(item.holding.quantity));
-    setCostStr(String(item.holding.avgCost));
+    setQuantityStr(
+      item.holding.quantity > 0 ? String(item.holding.quantity) : ""
+    );
+    setCostStr(item.holding.avgCost > 0 ? String(item.holding.avgCost) : "");
     setOpenDate(
       item.holding.transactions[0]?.date ??
         new Date().toISOString().slice(0, 10)
@@ -58,26 +62,27 @@ export default function EditPositionModal({
 
   const { holding } = item;
   const sym = CURRENCY_SYMBOL[holding.currency];
-  const isCash = holding.category === "CASH";
   const qty = Number(quantityStr);
-  const cost = isCash ? 1 : Number(costStr);
-  const hasValidQty = Number.isFinite(qty) && qty > 0;
-  const hasValidCost = Number.isFinite(cost) && cost > 0;
+  const cost = Number(costStr);
+  const hasValidQty = quantityStr.trim() !== "" && Number.isFinite(qty) && qty > 0;
+  const hasValidCost = costStr.trim() !== "" && Number.isFinite(cost) && cost > 0;
 
   const liveMarketValue = hasValidQty ? qty * holding.currentPrice : null;
   const livePnl =
-    !isCash && hasValidQty && hasValidCost
+    hasValidQty && hasValidCost
       ? qty * (holding.currentPrice - cost)
       : null;
   const livePnlPct =
-    !isCash && hasValidQty && hasValidCost && cost > 0
+    hasValidQty && hasValidCost && cost > 0
       ? ((holding.currentPrice - cost) / cost) * 100
       : null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const nextQty = Number.isFinite(qty) && qty >= 0 ? qty : 0;
-    const nextCost = isCash ? 1 : Number.isFinite(cost) && cost >= 0 ? cost : 0;
+    const nextQty =
+      quantityStr.trim() !== "" && Number.isFinite(qty) && qty >= 0 ? qty : 0;
+    const nextCost =
+      costStr.trim() !== "" && Number.isFinite(cost) && cost >= 0 ? cost : 0;
     onSave(holding.id, {
       quantity: nextQty,
       avgCost: nextCost,
@@ -87,10 +92,20 @@ export default function EditPositionModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-start sm:items-center justify-center p-4 overflow-y-auto overscroll-contain"
+      onFocusCapture={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (el && el.tagName === "INPUT") {
+          setTimeout(() => {
+            el.scrollIntoView({ block: "center", behavior: "smooth" });
+          }, 180);
+        }
+      }}
+    >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-3xl bg-[#0A0A0C] border border-white/10 p-5 sm:p-6 flex flex-col gap-5 shadow-2xl"
+        className="w-full max-w-md my-auto rounded-3xl bg-[#0A0A0C] border border-white/10 p-5 sm:p-6 flex flex-col gap-5 shadow-2xl"
       >
         {/* Top Close X */}
         <div className="flex justify-end">
@@ -112,9 +127,7 @@ export default function EditPositionModal({
             size="lg"
           />
           <div className="text-lg font-bold text-white">
-            {holding.category === "A_SHARE" ||
-            holding.category === "HK_STOCK" ||
-            holding.category === "CASH"
+            {holding.category === "A_SHARE" || holding.category === "HK_STOCK"
               ? holding.name
               : holding.symbol}
           </div>
@@ -137,38 +150,60 @@ export default function EditPositionModal({
 
         {/* Group 1: 数量 / 成本 / 开仓日期 */}
         <div className="rounded-2xl bg-[#131317] border border-white/[0.06] divide-y divide-white/[0.06]">
-          <div className="flex items-center justify-between px-4 py-3.5">
-            <label className="text-sm text-zinc-200">
-              {isCash ? `金额 (${holding.currency})` : "数量"}
+          <div
+            onClick={() => qtyInputRef.current?.focus()}
+            className="flex items-center justify-between px-4 py-3.5 cursor-text focus-within:bg-white/[0.03] transition"
+          >
+            <label htmlFor="edit-qty-input" className="text-sm text-zinc-200">
+              数量 ({holding.category === "CRYPTO" ? "枚" : "股"})
             </label>
             <input
+              id="edit-qty-input"
+              ref={qtyInputRef}
               type="number"
+              inputMode="decimal"
               step="any"
               min="0"
               value={quantityStr}
               onChange={(e) => setQuantityStr(e.target.value)}
-              placeholder="0"
+              placeholder="输入持仓数量"
               className="w-40 bg-transparent text-right text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none tabular-nums"
             />
           </div>
-          {!isCash && (
-            <div className="flex items-center justify-between px-4 py-3.5">
-              <label className="text-sm text-zinc-200">成本</label>
-              <input
-                type="number"
-                step="any"
-                min="0"
-                value={costStr}
-                onChange={(e) => setCostStr(e.target.value)}
-                placeholder="0.00"
-                className="w-40 bg-transparent text-right text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none tabular-nums"
-              />
+          <div
+            onClick={() => costInputRef.current?.focus()}
+            className="flex items-center justify-between gap-2 px-4 py-3.5 cursor-text focus-within:bg-white/[0.03] transition"
+          >
+            <div className="flex items-center gap-2 shrink-0">
+              <label htmlFor="edit-cost-input" className="text-sm text-zinc-200">
+                成本
+              </label>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCostStr(String(holding.currentPrice));
+                }}
+                className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/10 text-[10px] text-sky-400"
+              >
+                用现价
+              </button>
             </div>
-          )}
+            <input
+              id="edit-cost-input"
+              ref={costInputRef}
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min="0"
+              value={costStr}
+              onChange={(e) => setCostStr(e.target.value)}
+              placeholder="输入成本均价"
+              className="flex-1 min-w-0 bg-transparent text-right text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none tabular-nums"
+            />
+          </div>
           <div className="flex items-center justify-between px-4 py-3.5">
-            <label className="text-sm text-zinc-200">
-              {isCash ? "更新日期" : "开仓日期"}
-            </label>
+            <label className="text-sm text-zinc-200">开仓日期</label>
             <DarkDatePicker
               value={openDate}
               onChange={setOpenDate}

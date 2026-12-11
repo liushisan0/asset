@@ -37,15 +37,12 @@ export interface CandlePoint {
 interface AssetDetailChartProps {
   holding: AssetHolding;
   colorMode: ColorSchemeMode;
-  showTrendOverlays: boolean;
   showMA: boolean;
   chartStyle: ChartStyleMode;
   period: KlinePeriod;
   fqMode: AdjustMode;
   onToggleMA: () => void;
-  onToggleOverlays: () => void;
   onChangeChartStyle: (style: ChartStyleMode) => void;
-  onCandlesLoaded?: (candles: CandlePoint[]) => void;
 }
 
 function computeMA(candles: CandlePoint[], windowSize: number) {
@@ -105,15 +102,12 @@ function sanitizeFallbackCandles(
 export default function AssetDetailChart({
   holding,
   colorMode,
-  showTrendOverlays,
   showMA,
   chartStyle,
   period,
   fqMode,
   onToggleMA,
-  onToggleOverlays,
   onChangeChartStyle,
-  onCandlesLoaded,
 }: AssetDetailChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -145,7 +139,6 @@ export default function AssetDetailChart({
       setIsFallbackData(true);
       lastCandleRef.current = fallback[fallback.length - 1] ?? null;
       setHoveredCandle(fallback[fallback.length - 1] ?? null);
-      onCandlesLoaded?.(fallback);
       return;
     }
 
@@ -159,13 +152,11 @@ export default function AssetDetailChart({
           setIsFallbackData(false);
           lastCandleRef.current = data.candles[data.candles.length - 1];
           setHoveredCandle(data.candles[data.candles.length - 1]);
-          onCandlesLoaded?.(data.candles);
         } else {
           setCandles(fallback);
           setIsFallbackData(true);
           lastCandleRef.current = fallback[fallback.length - 1] ?? null;
           setHoveredCandle(fallback[fallback.length - 1] ?? null);
-          onCandlesLoaded?.(fallback);
         }
       })
       .catch(() => {
@@ -174,7 +165,6 @@ export default function AssetDetailChart({
         setIsFallbackData(true);
         lastCandleRef.current = fallback[fallback.length - 1] ?? null;
         setHoveredCandle(fallback[fallback.length - 1] ?? null);
-        onCandlesLoaded?.(fallback);
       })
       .finally(() => {
         loadingRef.current = false;
@@ -191,7 +181,6 @@ export default function AssetDetailChart({
     period,
     fqMode,
     supportsMarketKlines,
-    onCandlesLoaded,
   ]);
 
   const ma5Data = useMemo(() => computeMA(candles, 5), [candles]);
@@ -367,32 +356,6 @@ export default function AssetDetailChart({
       });
     }
 
-    // Support & Resistance lines when overlays enabled
-    if (showTrendOverlays && candles.length > 10) {
-      const recent = candles.slice(-60);
-      const minVal = Math.min(...recent.map((c) => c.low));
-      const maxVal = Math.max(...recent.map((c) => c.high));
-      const support = minVal + (maxVal - minVal) * 0.14;
-      const resistance = maxVal - (maxVal - minVal) * 0.04;
-
-      mainSeries.createPriceLine({
-        price: resistance,
-        color: "rgba(245, 158, 11, 0.72)",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: "阻力位",
-      });
-      mainSeries.createPriceLine({
-        price: support,
-        color: "rgba(45, 212, 191, 0.72)",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: "支撑位",
-      });
-    }
-
     // Trade markers on daily/weekly/monthly candles (avoid crowding on annual bars)
     if (period !== "year") {
       const validDates = new Set(candles.map((c) => String(c.time)));
@@ -489,7 +452,6 @@ export default function AssetDetailChart({
     holding.category,
     holding.transactions,
     colorMode,
-    showTrendOverlays,
     showMA,
     chartStyle,
     fqMode,
@@ -649,21 +611,6 @@ export default function AssetDetailChart({
               <span>MA5 / 10 / 20 均线</span>
               <span className={showMA ? "text-emerald-400" : "text-zinc-500"}>
                 {showMA ? "开启" : "关闭"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleOverlays}
-              className="w-full flex items-center justify-between py-1 text-zinc-200"
-            >
-              <span>支撑 / 阻力区</span>
-              <span
-                className={
-                  showTrendOverlays ? "text-emerald-400" : "text-zinc-500"
-                }
-              >
-                {showTrendOverlays ? "开启" : "关闭"}
               </span>
             </button>
           </div>

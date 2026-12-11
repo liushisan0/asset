@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, ListFilter, Plus, Search, X } from "lucide-react";
 import AssetIcon from "@/components/AssetIcon";
+import { CATEGORY_META } from "@/lib/finance";
 import {
   requestAssetSearch,
   SearchResultItem,
@@ -154,9 +155,10 @@ export default function SearchAssetModal({
               const isChineseMarket =
                 item.category === "A_SHARE" || item.category === "HK_STOCK";
               const titleText = isChineseMarket ? item.name : item.symbol;
+              const marketLabel = CATEGORY_META[item.category].label;
               const subText = isChineseMarket
-                ? `${item.symbol} · ${item.exchange}`
-                : `${item.name} · ${item.exchange}`;
+                ? `${item.symbol} · ${marketLabel}`
+                : `${item.name} · ${marketLabel}`;
 
               return (
                 <div

@@ -258,15 +258,25 @@ export default function SyncLedgerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#111115] border border-white/15 shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto overscroll-contain"
+      onFocusCapture={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (el && el.tagName === "INPUT") {
+          setTimeout(() => {
+            el.scrollIntoView({ block: "center", behavior: "smooth" });
+          }, 180);
+        }
+      }}
+    >
+      <div className="w-full max-w-xl my-auto rounded-2xl bg-[#111115] border border-white/15 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div>
             <h3 className="text-base font-bold text-zinc-100">
               新增标的 / 记账导入
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              支持 A股、港股、美股、Crypto 与现金资产，自动匹配实时行情
+              支持 A股、港股、美股与 Crypto 持仓，自动匹配实时行情
             </p>
           </div>
           <button
@@ -320,7 +330,7 @@ export default function SyncLedgerModal({
         <div className="p-5">
           {tab === "MANUAL" && (
             <form onSubmit={handleManualSubmit} className="space-y-3.5">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">
                     资产类别
@@ -339,10 +349,12 @@ export default function SyncLedgerModal({
                         setCurrency("CNY");
                       }
                     }}
-                    options={Object.entries(CATEGORY_META).map(([k, v]) => ({
-                      value: k as AssetCategory,
-                      label: v.label,
-                    }))}
+                    options={Object.entries(CATEGORY_META)
+                      .filter(([k]) => k !== "CASH")
+                      .map(([k, v]) => ({
+                        value: k as AssetCategory,
+                        label: v.label,
+                      }))}
                     className="bg-black border-white/10 py-2"
                   />
                 </div>
@@ -360,22 +372,6 @@ export default function SyncLedgerModal({
                       { value: "USD", label: "USD" },
                       { value: "HKD", label: "HKD" },
                     ]}
-                    className="bg-black border-white/10 py-2"
-                  />
-                </div>
-                <div className="col-span-2 sm:col-span-1">
-                  <label className="block text-[11px] text-zinc-400 mb-1">
-                    账户
-                  </label>
-                  <DarkSelect
-                    fullWidth
-                    align="left"
-                    value={accountId}
-                    onChange={setAccountId}
-                    options={accounts.map((acc) => ({
-                      value: acc.id,
-                      label: acc.name,
-                    }))}
                     className="bg-black border-white/10 py-2"
                   />
                 </div>
@@ -403,7 +399,7 @@ export default function SyncLedgerModal({
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="如 Apple / 活期现金"
+                    placeholder="如 Apple / 贵州茅台"
                     className="w-full bg-black border border-white/10 rounded-lg px-3 py-2 text-xs text-zinc-100"
                   />
                 </div>
@@ -415,7 +411,7 @@ export default function SyncLedgerModal({
                     type="text"
                     value={sector}
                     onChange={(e) => setSector(e.target.value)}
-                    placeholder="如 科技 / 现金"
+                    placeholder="如 科技 / 新能源"
                     className="w-full bg-black border border-white/10 rounded-lg px-3 py-2 text-xs text-zinc-100"
                   />
                 </div>
@@ -424,7 +420,7 @@ export default function SyncLedgerModal({
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">
-                    数量 / 现金额 *
+                    数量 *
                   </label>
                   <input
                     type="number"
@@ -432,7 +428,7 @@ export default function SyncLedgerModal({
                     required
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
-                    placeholder="股数或金额"
+                    placeholder="输入股数/枚数"
                     className="w-full bg-black border border-white/10 rounded-lg px-3 py-2 text-xs text-zinc-100"
                   />
                 </div>
@@ -445,7 +441,7 @@ export default function SyncLedgerModal({
                     step="any"
                     value={avgCost}
                     onChange={(e) => setAvgCost(e.target.value)}
-                    placeholder="现金填 1"
+                    placeholder="输入成本均价"
                     className="w-full bg-black border border-white/10 rounded-lg px-3 py-2 text-xs text-zinc-100"
                   />
                 </div>
@@ -527,7 +523,7 @@ export default function SyncLedgerModal({
                     持仓截图识别演示
                   </div>
                   <p className="text-xs text-zinc-400 mt-1">
-                    上传券商持仓截图或点击一键演示，自动提取代码与持仓数量。
+                    上传持仓截图或点击一键演示，自动提取代码与持仓数量。
                   </p>
                 </div>
                 <div className="flex justify-center gap-2">

@@ -5,6 +5,7 @@ import {
   Currency,
   FXRates,
   PortfolioSnapshot,
+  PortfolioState,
   TimeRange,
   Transaction,
 } from "@/types/asset";
@@ -116,6 +117,13 @@ export interface PortfolioSummary {
   }[];
 }
 
+export function stripCashHoldings(state: PortfolioState): PortfolioState {
+  return {
+    ...state,
+    holdings: state.holdings.filter((h) => h.category !== "CASH"),
+  };
+}
+
 export function computePortfolioSummary(
   holdings: AssetHolding[],
   baseCurrency: Currency,
@@ -128,7 +136,9 @@ export function computePortfolioSummary(
   let totalDividends = 0;
   let totalFxImpact = 0;
 
-  const rawComputed = holdings.map((h) => {
+  const nonCashHoldings = holdings.filter((h) => h.category !== "CASH");
+
+  const rawComputed = nonCashHoldings.map((h) => {
     const nativeMarketValue = h.quantity * h.currentPrice;
     const nativeCostValue = h.quantity * h.avgCost;
     const nativeDayPnl = h.quantity * (h.currentPrice - h.prevClosePrice);

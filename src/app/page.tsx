@@ -24,6 +24,7 @@ import {
   formatMoney,
   getTrendColorClass,
   recomputeHoldingFromLedger,
+  stripCashHoldings,
 } from "@/lib/finance";
 import { App as CapApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
@@ -51,6 +52,7 @@ import AccountModal, {
   AuthUser,
   JianguoyunConfig,
 } from "@/components/AccountModal";
+import TradeTimelineView from "@/components/TradeTimelineView";
 
 const STORAGE_KEY = "trendiq_wealth_portfolio_v3";
 const JIANGUOYUN_STORAGE_KEY = "asset_jianguoyun_cfg_v1";
@@ -83,6 +85,9 @@ export default function TerminalDashboardPage() {
   const [state, setState] = useState<PortfolioState>(DEFAULT_PORTFOLIO_STATE);
   const [hydrated, setHydrated] = useState(false);
   const [activeTab, setActiveTab] = useState<"HOME" | "ANALYTICS">("HOME");
+  const [secondarySubTab, setSecondarySubTab] = useState<
+    "TRADES" | "ANALYTICS"
+  >("TRADES");
   const [range, setRange] = useState<TimeRange>("1D");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(
@@ -161,7 +166,7 @@ export default function TerminalDashboardPage() {
       if (raw) {
         const parsed = JSON.parse(raw) as PortfolioState;
         if (parsed && Array.isArray(parsed.holdings)) {
-          setState(parsed);
+          setState(stripCashHoldings(parsed));
         }
       }
     } catch {
@@ -201,7 +206,7 @@ export default function TerminalDashboardPage() {
             }
             if (data.portfolio && Array.isArray(data.portfolio.holdings)) {
               skipNextCloudSaveRef.current = true;
-              setState(data.portfolio);
+              setState(stripCashHoldings(data.portfolio));
             }
           }
         }
@@ -370,7 +375,7 @@ export default function TerminalDashboardPage() {
         return;
       }
       skipNextJianguoyunSaveRef.current = true;
-      setState(data.state);
+      setState(stripCashHoldings(data.state));
       setLastJianguoyunSync(
         new Date(data.exportedAt ?? Date.now()).toLocaleTimeString("zh-CN", {
           hour12: false,
@@ -1065,8 +1070,9 @@ export default function TerminalDashboardPage() {
       try {
         const parsed = JSON.parse(String(reader.result)) as PortfolioState;
         if (parsed && Array.isArray(parsed.holdings)) {
-          setState(parsed);
-          void fetchLiveQuotes(parsed.holdings);
+          const clean = stripCashHoldings(parsed);
+          setState(clean);
+          void fetchLiveQuotes(clean.holdings);
           setSettingsOpen(false);
         }
       } catch {
@@ -1145,29 +1151,6 @@ export default function TerminalDashboardPage() {
       void listenerPromise.then((h) => h.remove());
     };
   }, []);
-
-  const accountBreakdown = useMemo(() => {
-    const map = new Map<string, { value: number; count: number }>();
-    for (const item of summary.computedHoldings) {
-      if (item.holding.quantity <= 0) continue;
-      const prev = map.get(item.holding.accountId) ?? { value: 0, count: 0 };
-      map.set(item.holding.accountId, {
-        value: prev.value + item.displayMarketValue,
-        count: prev.count + 1,
-      });
-    }
-    return state.accounts
-      .map((acc) => {
-        const stats = map.get(acc.id) ?? { value: 0, count: 0 };
-        const pct =
-          summary.totalMarketValue > 0
-            ? (stats.value / summary.totalMarketValue) * 100
-            : 0;
-        return { account: acc, ...stats, pct };
-      })
-      .filter((a) => a.value > 0)
-      .sort((a, b) => b.value - a.value);
-  }, [summary.computedHoldings, summary.totalMarketValue, state.accounts]);
 
   const isDayPositive = summary.dayPnl >= 0;
 
@@ -1312,9 +1295,10 @@ export default function TerminalDashboardPage() {
             );
           }
           if (portfolio && Array.isArray(portfolio.holdings)) {
+            const clean = stripCashHoldings(portfolio);
             skipNextCloudSaveRef.current = true;
-            setState(portfolio);
-            void fetchLiveQuotes(portfolio.holdings);
+            setState(clean);
+            void fetchLiveQuotes(clean.holdings);
           } else {
             void savePortfolioToCloud(latestStateRef.current);
           }
@@ -1333,8 +1317,9 @@ export default function TerminalDashboardPage() {
             if (raw) {
               const parsed = JSON.parse(raw) as PortfolioState;
               if (parsed && Array.isArray(parsed.holdings)) {
-                setState(parsed);
-                void fetchLiveQuotes(parsed.holdings);
+                const clean = stripCashHoldings(parsed);
+                setState(clean);
+                void fetchLiveQuotes(clean.holdings);
                 return;
               }
             }
@@ -1482,19 +1467,54 @@ export default function TerminalDashboardPage() {
             </section>
           </>
         ) : (
-          /* Analytics & Allocation View */
-          <section className="space-y-5 pt-2">
-            <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-5">
-              <AllocationDonut
-                summary={summary}
-                baseCurrency={state.baseCurrency}
-                privacyMode={state.privacyMode}
-                onSelectCategory={(cat) => {
-                  setSelectedCategory(cat);
-                  setActiveTab("HOME");
-                }}
-              />
+          /* Chronological Trades (default) & Portfolio Analytics */
+          <section className="space-y-4 pt-2">
+            <div className="inline-flex rounded-full bg-[#111115] border border-white/[0.08] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setSecondarySubTab("TRADES")}
+                className={`px-4 py-1.5 rounded-full font-medium transition ${
+                  secondarySubTab === "TRADES"
+                    ? "bg-white text-black font-semibold"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                加减仓记录
+              </button>
+              <button
+                type="button"
+                onClick={() => setSecondarySubTab("ANALYTICS")}
+                className={`px-4 py-1.5 rounded-full font-medium transition ${
+                  secondarySubTab === "ANALYTICS"
+                    ? "bg-white text-black font-semibold"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                分布与净值
+              </button>
             </div>
+
+            {secondarySubTab === "TRADES" ? (
+              <TradeTimelineView
+                holdings={state.holdings}
+                colorMode={state.colorMode}
+                privacyMode={state.privacyMode}
+                onSelectAsset={(id) => setSelectedHoldingId(id)}
+                onDeleteTransaction={handleDeleteTransaction}
+              />
+            ) : (
+              <div className="space-y-5">
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-5">
+                  <AllocationDonut
+                    summary={summary}
+                    baseCurrency={state.baseCurrency}
+                    privacyMode={state.privacyMode}
+                    onSelectCategory={(cat) => {
+                      setSelectedCategory(cat);
+                      setActiveTab("HOME");
+                    }}
+                  />
+                </div>
 
             <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1513,9 +1533,6 @@ export default function TerminalDashboardPage() {
                         : "本地估算"}
                     </span>
                   </div>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
-                    蓝：我的组合 · 橙：沪深300 · 紫：标普500 · 红：恒生指数
-                  </p>
                 </div>
                 <div className="inline-flex items-center gap-1 bg-black p-1 rounded-full border border-white/10">
                   {TIME_RANGES.map((r) => (
@@ -1597,53 +1614,8 @@ export default function TerminalDashboardPage() {
                 </div>
               </div>
             </div>
-
-            {/* Account Breakdown Card */}
-            <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  资金账户分布
-                </h3>
-                <span className="text-xs text-zinc-500">
-                  {accountBreakdown.length} 个活跃账户
-                </span>
-              </div>
-              <div className="space-y-2.5">
-                {accountBreakdown.map((acc) => (
-                  <div key={acc.account.id} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs tabular-nums">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-zinc-200">
-                          {acc.account.name}
-                        </span>
-                        <span className="text-[11px] text-zinc-500">
-                          {acc.account.marketFocus} · {acc.count} 项
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-zinc-300 font-semibold">
-                          {formatMoney(
-                            acc.value,
-                            state.baseCurrency,
-                            state.privacyMode,
-                            { compact: true }
-                          )}
-                        </span>
-                        <span className="text-zinc-500 w-11 text-right">
-                          {acc.pct.toFixed(1)}%
-                        </span>
-                      </div>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-white/5 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-sky-400/80"
-                        style={{ width: `${Math.min(100, acc.pct)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
+            )}
           </section>
         )}
       </main>
@@ -1670,7 +1642,7 @@ export default function TerminalDashboardPage() {
           <button
             type="button"
             onClick={() => setActiveTab("ANALYTICS")}
-            title="分布与基准"
+            title="加减仓记录与分布"
             className={`px-6 py-2.5 rounded-full flex items-center gap-2 text-xs font-medium transition ${
               activeTab === "ANALYTICS"
                 ? "bg-white/15 text-amber-200"
@@ -1678,7 +1650,7 @@ export default function TerminalDashboardPage() {
             }`}
           >
             <Clock3 className="w-4 h-4" />
-            <span className="hidden sm:inline">分布</span>
+            <span className="hidden sm:inline">记录</span>
           </button>
         </div>
       </div>

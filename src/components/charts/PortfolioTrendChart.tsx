@@ -151,6 +151,11 @@ export default function PortfolioTrendChart({
 
   const [hoveredReadout, setHoveredReadout] =
     useState<BenchmarkReadout | null>(null);
+  const [visibleBenchmarks, setVisibleBenchmarks] = useState<{
+    csi300: boolean;
+    spx: boolean;
+    hsi: boolean;
+  }>({ csi300: true, spx: true, hsi: true });
   const [heroHovered, setHeroHovered] = useState<HeroHoverPoint | null>(null);
   const [chartWidth, setChartWidth] = useState<number>(360);
 
@@ -218,6 +223,10 @@ export default function PortfolioTrendChart({
       rightPriceScale: {
         visible: mode === "BENCHMARK",
         borderVisible: false,
+        scaleMargins: {
+          top: 0.1,
+          bottom: 0.1,
+        },
       },
       leftPriceScale: {
         visible: false,
@@ -225,6 +234,9 @@ export default function PortfolioTrendChart({
       timeScale: {
         visible: mode === "BENCHMARK",
         borderVisible: false,
+        fixLeftEdge: true,
+        fixRightEdge: true,
+        rightOffset: 0,
       },
       trackingMode: {
         exitMode: TrackingModeExitMode.OnTouchEnd,
@@ -339,7 +351,8 @@ export default function PortfolioTrendChart({
         topColor: "rgba(56, 189, 248, 0.18)",
         bottomColor: "rgba(0, 0, 0, 0)",
         lineWidth: 2,
-        title: "我的组合",
+        priceLineVisible: false,
+        lastValueVisible: false,
       });
       portfolioLine.setData(
         pts.map((p) => ({
@@ -350,50 +363,59 @@ export default function PortfolioTrendChart({
 
       portfolioLine.createPriceLine({
         price: 0,
-        color: "rgba(161, 161, 170, 0.28)",
+        color: "rgba(161, 161, 170, 0.22)",
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         axisLabelVisible: false,
       });
 
-      const csiSeries = chart.addLineSeries({
-        color: "#F59E0B",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        title: "沪深300",
-      });
-      csiSeries.setData(
-        pts.map((p) => ({
-          time: p.date as Time,
-          value: p.csi300Pct,
-        }))
-      );
+      if (visibleBenchmarks.csi300) {
+        const csiSeries = chart.addLineSeries({
+          color: "rgba(245, 158, 11, 0.85)",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        csiSeries.setData(
+          pts.map((p) => ({
+            time: p.date as Time,
+            value: p.csi300Pct,
+          }))
+        );
+      }
 
-      const spxSeries = chart.addLineSeries({
-        color: "#A78BFA",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        title: "标普500",
-      });
-      spxSeries.setData(
-        pts.map((p) => ({
-          time: p.date as Time,
-          value: p.spxPct,
-        }))
-      );
+      if (visibleBenchmarks.spx) {
+        const spxSeries = chart.addLineSeries({
+          color: "rgba(167, 139, 250, 0.85)",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        spxSeries.setData(
+          pts.map((p) => ({
+            time: p.date as Time,
+            value: p.spxPct,
+          }))
+        );
+      }
 
-      const hsiSeries = chart.addLineSeries({
-        color: "#FB7185",
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        title: "恒生指数",
-      });
-      hsiSeries.setData(
-        pts.map((p) => ({
-          time: p.date as Time,
-          value: p.hsiPct,
-        }))
-      );
+      if (visibleBenchmarks.hsi) {
+        const hsiSeries = chart.addLineSeries({
+          color: "rgba(251, 113, 133, 0.85)",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        hsiSeries.setData(
+          pts.map((p) => ({
+            time: p.date as Time,
+            value: p.hsiPct,
+          }))
+        );
+      }
 
       chart.subscribeCrosshairMove((param) => {
         if (!param.time) {
@@ -435,6 +457,7 @@ export default function PortfolioTrendChart({
     isPositive,
     anchorDayKey,
     lineColor,
+    visibleBenchmarks,
   ]);
 
   // Smoothly update ONLY the last point in-place on live price ticks (zero chart flicker)
@@ -555,36 +578,126 @@ export default function PortfolioTrendChart({
   return (
     <div className="space-y-2">
       {mode === "BENCHMARK" && hoveredReadout && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums bg-black/60 border border-white/[0.06] rounded-xl px-3 py-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[11px] tabular-nums">
             <span className="font-mono text-zinc-500">
               {hoveredReadout.date}
             </span>
-            <span className="text-sky-400 font-semibold">
-              组合 {fmtPct(hoveredReadout.portfolioPct)}
-            </span>
-            <span className="text-amber-400">
-              沪深300 {fmtPct(hoveredReadout.csi300Pct)}
-            </span>
-            <span className="text-violet-400">
-              标普500 {fmtPct(hoveredReadout.spxPct)}
-            </span>
-            <span className="text-rose-400">
-              恒指 {fmtPct(hoveredReadout.hsiPct)}
+            <span className="text-zinc-400">
+              超额收益(vs沪深300){" "}
+              <span
+                className={
+                  hoveredReadout.portfolioPct - hoveredReadout.csi300Pct >= 0
+                    ? "text-emerald-400 font-semibold"
+                    : "text-rose-400 font-semibold"
+                }
+              >
+                {fmtPct(hoveredReadout.portfolioPct - hoveredReadout.csi300Pct)}
+              </span>
             </span>
           </div>
-          <span className="text-zinc-400">
-            超额(vs沪深300){" "}
-            <span
-              className={
-                hoveredReadout.portfolioPct - hoveredReadout.csi300Pct >= 0
-                  ? "text-emerald-400 font-semibold"
-                  : "text-rose-400 font-semibold"
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] tabular-nums">
+            <div className="flex items-center justify-between rounded-xl bg-black/70 border border-sky-400/25 px-2.5 py-1.5">
+              <span className="flex items-center gap-1.5 text-zinc-300">
+                <span className="w-2 h-2 rounded-full bg-sky-400" />
+                我的组合
+              </span>
+              <span className="text-sky-300 font-semibold">
+                {fmtPct(hoveredReadout.portfolioPct)}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleBenchmarks((v) => ({ ...v, csi300: !v.csi300 }))
               }
+              className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 transition ${
+                visibleBenchmarks.csi300
+                  ? "bg-black/70 border-amber-400/25 text-zinc-200"
+                  : "bg-black/30 border-white/5 text-zinc-600"
+              }`}
             >
-              {fmtPct(hoveredReadout.portfolioPct - hoveredReadout.csi300Pct)}
-            </span>
-          </span>
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    visibleBenchmarks.csi300 ? "bg-amber-400" : "bg-zinc-600"
+                  }`}
+                />
+                沪深300
+              </span>
+              <span
+                className={
+                  visibleBenchmarks.csi300
+                    ? "text-amber-300 font-semibold"
+                    : "text-zinc-600"
+                }
+              >
+                {fmtPct(hoveredReadout.csi300Pct)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleBenchmarks((v) => ({ ...v, spx: !v.spx }))
+              }
+              className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 transition ${
+                visibleBenchmarks.spx
+                  ? "bg-black/70 border-violet-400/25 text-zinc-200"
+                  : "bg-black/30 border-white/5 text-zinc-600"
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    visibleBenchmarks.spx ? "bg-violet-400" : "bg-zinc-600"
+                  }`}
+                />
+                标普500
+              </span>
+              <span
+                className={
+                  visibleBenchmarks.spx
+                    ? "text-violet-300 font-semibold"
+                    : "text-zinc-600"
+                }
+              >
+                {fmtPct(hoveredReadout.spxPct)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleBenchmarks((v) => ({ ...v, hsi: !v.hsi }))
+              }
+              className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 transition ${
+                visibleBenchmarks.hsi
+                  ? "bg-black/70 border-rose-400/25 text-zinc-200"
+                  : "bg-black/30 border-white/5 text-zinc-600"
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    visibleBenchmarks.hsi ? "bg-rose-400" : "bg-zinc-600"
+                  }`}
+                />
+                恒生指数
+              </span>
+              <span
+                className={
+                  visibleBenchmarks.hsi
+                    ? "text-rose-300 font-semibold"
+                    : "text-zinc-600"
+                }
+              >
+                {fmtPct(hoveredReadout.hsiPct)}
+              </span>
+            </button>
+          </div>
         </div>
       )}
 

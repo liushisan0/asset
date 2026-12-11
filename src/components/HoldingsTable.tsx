@@ -35,7 +35,6 @@ const CATEGORY_TABS: { id: string; label: string }[] = [
   { id: "HK_STOCK", label: "港股" },
   { id: "US_STOCK", label: "美股" },
   { id: "CRYPTO", label: "Crypto" },
-  { id: "CASH", label: "现金" },
 ];
 
 function getSoftPillClass(value: number, mode: ColorSchemeMode): string {
@@ -93,6 +92,7 @@ export default function HoldingsTable({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = holdings.filter((item) => {
+      if (item.holding.category === "CASH") return false;
       if (selectedCategory === "HOLDINGS") {
         if (item.holding.quantity <= 0) return false;
       } else if (
@@ -134,7 +134,9 @@ export default function HoldingsTable({
   }, [holdings, selectedCategory, search, sortBy]);
 
   const heldStats = useMemo(() => {
-    const held = holdings.filter((h) => h.holding.quantity > 0);
+    const held = holdings.filter(
+      (h) => h.holding.category !== "CASH" && h.holding.quantity > 0
+    );
     const totalVal = held.reduce((acc, h) => acc + h.displayMarketValue, 0);
     const totalCost = held.reduce((acc, h) => acc + h.displayCostValue, 0);
     const totalUnrealized = totalVal - totalCost;
@@ -158,11 +160,12 @@ export default function HoldingsTable({
       HK_STOCK: "港股",
       US_STOCK: "美股",
       CRYPTO: "Crypto",
-      CASH: "现金",
     };
     const items =
       selectedCategory === "HOLDINGS"
-        ? holdings.filter((h) => h.holding.quantity > 0)
+        ? holdings.filter(
+            (h) => h.holding.category !== "CASH" && h.holding.quantity > 0
+          )
         : holdings.filter(
             (h) =>
               h.holding.category === selectedCategory && h.holding.quantity > 0
@@ -280,64 +283,45 @@ export default function HoldingsTable({
             </div>
           </div>
 
-          {selectedCategory === "CASH" ? (
-            <>
-              <div>
-                <div className="text-zinc-500">占总资产比</div>
-                <div className="text-sm font-bold text-zinc-100 mt-0.5">
-                  {activeCategoryStats.totalWeight.toFixed(1)}%
-                </div>
-              </div>
-              <div>
-                <div className="text-zinc-500">现金账户数</div>
-                <div className="text-sm font-bold text-emerald-400 mt-0.5">
-                  {activeCategoryStats.count} 项
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <div className="text-zinc-500">
-                  {activeCategoryStats.label}今日盈亏
-                </div>
-                <div
-                  className={`text-sm font-bold mt-0.5 ${getTrendColorClass(
-                    activeCategoryStats.totalDay,
-                    colorMode
-                  )}`}
-                >
-                  {formatMoney(
-                    activeCategoryStats.totalDay,
-                    baseCurrency,
-                    privacyMode,
-                    { signed: true, compact: true }
-                  )}
-                </div>
-              </div>
-              <div>
-                <div className="text-zinc-500">
-                  {activeCategoryStats.label}累计浮盈
-                </div>
-                <div
-                  className={`text-sm font-bold mt-0.5 ${getTrendColorClass(
-                    activeCategoryStats.totalUnrealized,
-                    colorMode
-                  )}`}
-                >
-                  {formatMoney(
-                    activeCategoryStats.totalUnrealized,
-                    baseCurrency,
-                    privacyMode,
-                    { signed: true, compact: true }
-                  )}{" "}
-                  <span className="text-[11px] font-medium">
-                    ({formatPct(activeCategoryStats.totalPct)})
-                  </span>
-                </div>
-              </div>
-            </>
-          )}
+          <div>
+            <div className="text-zinc-500">
+              {activeCategoryStats.label}今日盈亏
+            </div>
+            <div
+              className={`text-sm font-bold mt-0.5 ${getTrendColorClass(
+                activeCategoryStats.totalDay,
+                colorMode
+              )}`}
+            >
+              {formatMoney(
+                activeCategoryStats.totalDay,
+                baseCurrency,
+                privacyMode,
+                { signed: true, compact: true }
+              )}
+            </div>
+          </div>
+          <div>
+            <div className="text-zinc-500">
+              {activeCategoryStats.label}累计浮盈
+            </div>
+            <div
+              className={`text-sm font-bold mt-0.5 ${getTrendColorClass(
+                activeCategoryStats.totalUnrealized,
+                colorMode
+              )}`}
+            >
+              {formatMoney(
+                activeCategoryStats.totalUnrealized,
+                baseCurrency,
+                privacyMode,
+                { signed: true, compact: true }
+              )}{" "}
+              <span className="text-[11px] font-medium">
+                ({formatPct(activeCategoryStats.totalPct)})
+              </span>
+            </div>
+          </div>
         </div>
       )}
 

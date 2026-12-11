@@ -1,15 +1,13 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useState } from "react";
 import {
-  Check,
-  ChevronDown,
   ChevronLeft,
   Maximize2,
   Minimize2,
-  PlusCircle,
+  Minus,
+  Plus,
   Search,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -29,7 +27,6 @@ import {
 } from "@/lib/finance";
 import AssetDetailChart, {
   AdjustMode,
-  CandlePoint,
   ChartStyleMode,
   KlinePeriod,
 } from "@/components/charts/AssetDetailChart";
@@ -64,7 +61,7 @@ interface AssetDetailModalProps {
   onDeleteHolding: (assetId: string) => void;
 }
 
-type DetailTab = "TRADE" | "HISTORY" | "DIAGNOSIS";
+type DetailTab = "TRADE" | "HISTORY";
 
 const PERIOD_PILLS: { id: KlinePeriod; label: string }[] = [
   { id: "day", label: "日" },
@@ -100,14 +97,8 @@ export default function AssetDetailModal({
   const [fqMode, setFqMode] = useState<AdjustMode>("qfq");
   const [chartStyle, setChartStyle] = useState<ChartStyleMode>("CANDLE");
   const [showMA, setShowMA] = useState(false);
-  const [showTrendOverlays, setShowTrendOverlays] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [taMenuOpen, setTaMenuOpen] = useState(false);
-  const [candles, setCandles] = useState<CandlePoint[]>([]);
-  const [analysisTimestamp, setAnalysisTimestamp] = useState<string | null>(
-    null
-  );
 
   // Add/Reduce position form state
   const [txType, setTxType] = useState<TxType>("BUY");
@@ -121,41 +112,10 @@ export default function AssetDetailModal({
   const [txFeedback, setTxFeedback] = useState<string | null>(null);
   const [manualPrice, setManualPrice] = useState("");
 
-  const handleCandlesLoaded = useCallback((pts: CandlePoint[]) => {
-    setCandles(pts);
-  }, []);
-
-  const iqSignals = useMemo(() => {
-    if (!item || candles.length < 10) return null;
-    const recent = candles.slice(-60);
-    const minVal = Math.min(...recent.map((c) => c.low));
-    const maxVal = Math.max(...recent.map((c) => c.high));
-    const support = minVal + (maxVal - minVal) * 0.14;
-    const resistance = maxVal - (maxVal - minVal) * 0.04;
-
-    const last = candles[candles.length - 1].close;
-    const avg5 =
-      candles.slice(-5).reduce((a, c) => a + c.close, 0) /
-      Math.min(5, candles.length);
-    const avg20 =
-      candles.slice(-20).reduce((a, c) => a + c.close, 0) /
-      Math.min(20, candles.length);
-
-    const trend =
-      last > avg5 && avg5 > avg20
-        ? "多头排列上行"
-        : last < avg5 && avg5 < avg20
-        ? "空头承压下行"
-        : "区间震荡整理";
-
-    return { support, resistance, avg5, avg20, trend };
-  }, [item, candles]);
-
   if (!item) return null;
 
   const { holding } = item;
   const sym = CURRENCY_SYMBOL[holding.currency];
-  const acc = accounts.find((a) => a.id === holding.accountId);
   const priceDiff = holding.currentPrice - holding.prevClosePrice;
   const isPositive = priceDiff >= 0;
   const isStock =
@@ -166,14 +126,76 @@ export default function AssetDetailModal({
 
   // Live preview of the pending add/reduce operation
   const parsedQty = Number(txQty);
-  const parsedPrice = Number(txPrice || holding.currentPrice);
+  const parsedPrice = Number(txPrice !== "" ? txPrice : holding.currentPrice);
   const parsedFee = Math.max(0, Number(txFee) || 0);
   const isSellInvalid =
     txType === "SELL" &&
     Number.isFinite(parsedQty) &&
     parsedQty > holding.quantity;
 
-  const tradePreview = (() => {
+  const priceStep =
+    holding.currentPrice < 10
+      ? 0.01
+      : holding.currentPrice < 500
+      ? 0.1
+      : 1;
+  const qtyStep =
+    holding.category === "A_SHARE" || holding.category === "HK_STOCK"
+      ? 100
+      : holding.category === "CRYPTO"
+      ? 0.1
+      : 1;
+
+  const stepPrice = (dir: 1 | -1) => {
+    const base =
+      Number.isFinite(parsedPrice) && parsedPrice > 0
+        ? parsedPrice
+        : holding.currentPrice;
+    const next = Math.max(0, Number((base + dir * priceStep).toFixed(4)));
+    setTxPrice(String(next));
+  };
+
+  const stepQty = (dir: 1 | -1) => {
+    const base = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 0;
+    let next = Math.max(0, Number((base + dir * qtyStep).toFixed(4)));
+    if (txType === "SELL" && holding.quantity > 0) {
+      next = Math.min(holding.quantity, next);
+    }
+    setTxQty(next > 0 ? String(next) : "");
+  };
+
+  const quickQtyOptions: { label: string; value: number }[] =
+    txType === "SELL" && holding.quantity > 0
+      ? [
+          { label: "1/4", value: Number((holding.quantity * 0.25).toFixed(4)) },
+          { label: "1/3", value: Number((holding.quantity / 3).toFixed(4)) },
+          { label: "1/2", value: Number((holding.quantity * 0.5).toFixed(4)) },
+          { label: "全部", value: holding.quantity },
+        ]
+      : holding.category === "A_SHARE" || holding.category === "HK_STOCK"
+      ? [
+          { label: "+100", value: 100 },
+          { label: "+500", value: 500 },
+          { label: "+1000", value: 1000 },
+          ...(holding.quantity > 0
+            ? [{ label: "同仓", value: holding.quantity }]
+            : []),
+        ]
+      : holding.category === "CRYPTO"
+      ? [
+          { label: "+0.01", value: 0.01 },
+          { label: "+0.1", value: 0.1 },
+          { label: "+1", value: 1 },
+          { label: "+10", value: 10 },
+        ]
+      : [
+          { label: "+1", value: 1 },
+          { label: "+5", value: 5 },
+          { label: "+10", value: 10 },
+          { label: "+50", value: 50 },
+        ];
+
+  const orderStats = (() => {
     if (!Number.isFinite(parsedQty) || parsedQty <= 0 || parsedPrice < 0) {
       return null;
     }
@@ -184,32 +206,41 @@ export default function AssetDetailModal({
         nextQty > 0
           ? (holding.quantity * holding.avgCost + grossAmount + parsedFee) /
             nextQty
-          : 0;
-      return `预计支出 ${sym}${(grossAmount + parsedFee).toLocaleString(
-        "en-US",
-        { maximumFractionDigits: 2 }
-      )} · 加仓后 ${Number(nextQty.toFixed(4))} ${unitLabel} · 新均价 ${sym}${nextCost.toFixed(
-        nextCost < 10 ? 3 : 2
-      )}`;
+          : parsedPrice;
+      return {
+        grossAmount,
+        nextQty,
+        nextCost,
+        estRealized: null as number | null,
+      };
     }
     if (txType === "SELL") {
-      if (isSellInvalid) {
-        return `超出当前持仓数量（最多可减仓 ${holding.quantity} ${unitLabel}）`;
-      }
       const nextQty = Math.max(0, holding.quantity - parsedQty);
       const estRealized =
         parsedQty * (parsedPrice - holding.avgCost) - parsedFee;
-      return `预计回笼 ${sym}${(grossAmount - parsedFee).toLocaleString(
-        "en-US",
-        { maximumFractionDigits: 2 }
-      )} · 减仓后剩余 ${Number(nextQty.toFixed(4))} ${unitLabel} · 本笔实现盈亏 ${
-        estRealized >= 0 ? "+" : "-"
-      }${sym}${Math.abs(estRealized).toFixed(2)}`;
+      return {
+        grossAmount: Math.max(0, grossAmount - parsedFee),
+        nextQty,
+        nextCost: holding.avgCost,
+        estRealized,
+      };
     }
-    return `预计分红净收入 ${sym}${Math.max(0, grossAmount - parsedFee).toFixed(
-      2
-    )}`;
+    return {
+      grossAmount: Math.max(0, grossAmount - parsedFee),
+      nextQty: holding.quantity,
+      nextCost: holding.avgCost,
+      estRealized: null as number | null,
+    };
   })();
+
+  const buyBtnClass =
+    colorMode === "CN"
+      ? "bg-rose-500 hover:bg-rose-400 text-white"
+      : "bg-emerald-500 hover:bg-emerald-400 text-black";
+  const sellBtnClass =
+    colorMode === "CN"
+      ? "bg-emerald-500 hover:bg-emerald-400 text-black"
+      : "bg-rose-500 hover:bg-rose-400 text-white";
 
   const handleTxSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -253,20 +284,6 @@ export default function AssetDetailModal({
     setManualPrice("");
   };
 
-  const handleRunAnalysis = () => {
-    setShowTrendOverlays(true);
-    setShowMA(true);
-    setDetailTab("DIAGNOSIS");
-    setAnalysisTimestamp(
-      new Date().toLocaleTimeString("zh-CN", {
-        hour12: false,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    );
-  };
-
   const sortedTransactions = [...holding.transactions].sort((a, b) =>
     b.date.localeCompare(a.date)
   );
@@ -284,7 +301,7 @@ export default function AssetDetailModal({
       }}
     >
       <div
-        className={`flex-1 overflow-y-auto pb-24 ${
+        className={`flex-1 overflow-y-auto pb-10 ${
           expanded ? "max-w-5xl" : "max-w-3xl"
         } w-full mx-auto px-4 sm:px-6`}
       >
@@ -431,19 +448,16 @@ export default function AssetDetailModal({
         <AssetDetailChart
           holding={holding}
           colorMode={colorMode}
-          showTrendOverlays={showTrendOverlays}
           showMA={showMA}
           chartStyle={chartStyle}
           period={period}
           fqMode={fqMode}
           onToggleMA={() => setShowMA((v) => !v)}
-          onToggleOverlays={() => setShowTrendOverlays((v) => !v)}
           onChangeChartStyle={setChartStyle}
-          onCandlesLoaded={handleCandlesLoaded}
         />
 
-        {/* 3-Tab Strip: 加减仓 | 交易记录 | 技术诊断 */}
-        <div className="border-t border-b border-white/10 mt-2 grid grid-cols-3 text-center">
+        {/* 2-Tab Strip: 加减仓 | 交易记录 */}
+        <div className="border-t border-b border-white/10 mt-2 grid grid-cols-2 text-center">
           {(
             [
               { id: "TRADE", label: "加减仓" },
@@ -451,7 +465,6 @@ export default function AssetDetailModal({
                 id: "HISTORY",
                 label: `交易记录 (${holding.transactions.length})`,
               },
-              { id: "DIAGNOSIS", label: "技术诊断" },
             ] as { id: DetailTab; label: string }[]
           ).map((t) => {
             const active = detailTab === t.id;
@@ -493,7 +506,7 @@ export default function AssetDetailModal({
                     )}
                   </div>
                   <div className="text-[10px] text-zinc-500 mt-0.5">
-                    占比 {item.weightPct.toFixed(1)}% · {acc?.name ?? "本地"}
+                    占比 {item.weightPct.toFixed(1)}%
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#0E0E12] border border-white/10 p-3">
@@ -554,45 +567,179 @@ export default function AssetDetailModal({
                 </div>
               </div>
 
-              {/* Dedicated Add / Reduce / Dividend Recorder */}
+              {/* Longbridge-style Add / Reduce Position Order Pad */}
               <form
                 onSubmit={handleTxSubmit}
-                className="rounded-2xl bg-[#0E0E12] border border-white/10 p-4 space-y-3"
+                className="rounded-2xl bg-[#0E0E12] border border-white/10 p-3.5 sm:p-4 space-y-3.5"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
-                    <PlusCircle className="w-3.5 h-3.5 text-zinc-400" />
-                    记录加仓 / 减仓 / 分红（自动重算均价与盈亏）
-                  </div>
-                  <div className="inline-flex rounded-full bg-black p-0.5 border border-white/10 text-xs">
-                    {(
-                      [
-                        { id: "BUY", label: "+ 加仓" },
-                        { id: "SELL", label: "- 减仓" },
-                        { id: "DIVIDEND", label: "$ 分红" },
-                      ] as { id: TxType; label: string }[]
-                    ).map((m) => (
+                {/* Segmented Buy / Sell / Dividend Switcher */}
+                <div className="grid grid-cols-3 gap-1.5 bg-black p-1 rounded-xl border border-white/[0.08]">
+                  {(
+                    [
+                      { id: "BUY", label: "买入加仓" },
+                      { id: "SELL", label: "卖出减仓" },
+                      { id: "DIVIDEND", label: "记录分红" },
+                    ] as { id: TxType; label: string }[]
+                  ).map((m) => {
+                    const active = txType === m.id;
+                    const activeClass =
+                      m.id === "BUY"
+                        ? buyBtnClass
+                        : m.id === "SELL"
+                        ? sellBtnClass
+                        : "bg-violet-500 text-white";
+                    return (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => setTxType(m.id)}
-                        className={`px-3 py-1 rounded-full font-medium transition ${
-                          txType === m.id
-                            ? m.id === "BUY"
-                              ? "bg-white text-black font-semibold"
-                              : m.id === "SELL"
-                              ? "bg-amber-400 text-black font-semibold"
-                              : "bg-violet-400 text-black font-semibold"
+                        className={`py-2 rounded-lg text-xs font-semibold transition ${
+                          active
+                            ? activeClass
                             : "text-zinc-400 hover:text-zinc-200"
                         }`}
                       >
                         {m.label}
                       </button>
+                    );
+                  })}
+                </div>
+
+                {/* Price Stepper Row */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-400">
+                      {txType === "DIVIDEND"
+                        ? `每股分红 (${holding.currency})`
+                        : `成交单价 (${holding.currency})`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTxPrice(String(holding.currentPrice))}
+                        className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/10 text-sky-400 tabular-nums"
+                      >
+                        现价 {sym}
+                        {holding.currentPrice}
+                      </button>
+                      {holding.avgCost > 0 && txType !== "DIVIDEND" && (
+                        <button
+                          type="button"
+                          onClick={() => setTxPrice(String(holding.avgCost))}
+                          className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/10 text-zinc-300 tabular-nums"
+                        >
+                          均价 {sym}
+                          {holding.avgCost.toFixed(holding.avgCost < 10 ? 3 : 2)}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center bg-black border border-white/10 rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => stepPrice(-1)}
+                      className="w-11 h-10 flex items-center justify-center text-zinc-300 hover:bg-white/10 active:bg-white/15 border-r border-white/10 transition"
+                      aria-label="减少价格"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      value={txPrice}
+                      onChange={(e) => setTxPrice(e.target.value)}
+                      placeholder={`${holding.currentPrice}`}
+                      className="flex-1 bg-transparent px-3 h-10 text-center text-sm font-semibold text-white tabular-nums focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => stepPrice(1)}
+                      className="w-11 h-10 flex items-center justify-center text-zinc-300 hover:bg-white/10 active:bg-white/15 border-l border-white/10 transition"
+                      aria-label="增加价格"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quantity Stepper + Longbridge Quick Position Pills */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-400">
+                      {txType === "DIVIDEND"
+                        ? "分红基数/股数"
+                        : `交易数量 (${unitLabel})`}
+                    </span>
+                    <span className="text-zinc-500 tabular-nums">
+                      可操作持仓{" "}
+                      {privacyMode
+                        ? "••••"
+                        : `${holding.quantity} ${unitLabel}`}
+                    </span>
+                  </div>
+                  <div className="flex items-center bg-black border border-white/10 rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => stepQty(-1)}
+                      className="w-11 h-10 flex items-center justify-center text-zinc-300 hover:bg-white/10 active:bg-white/15 border-r border-white/10 transition"
+                      aria-label="减少数量"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      required
+                      value={txQty}
+                      onChange={(e) => setTxQty(e.target.value)}
+                      placeholder="0"
+                      className="flex-1 bg-transparent px-3 h-10 text-center text-sm font-semibold text-white tabular-nums focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => stepQty(1)}
+                      className="w-11 h-10 flex items-center justify-center text-zinc-300 hover:bg-white/10 active:bg-white/15 border-l border-white/10 transition"
+                      aria-label="增加数量"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick Fraction / Lot Pills */}
+                  <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                    {quickQtyOptions.map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => {
+                          if (txType === "SELL") {
+                            setTxQty(String(opt.value));
+                          } else {
+                            const cur =
+                              Number.isFinite(parsedQty) && parsedQty > 0
+                                ? parsedQty
+                                : 0;
+                            const next =
+                              opt.label === "同仓"
+                                ? opt.value
+                                : Number((cur + opt.value).toFixed(4));
+                            setTxQty(String(next));
+                          }
+                        }}
+                        className="py-1.5 rounded-lg bg-[#16161C] hover:bg-[#22222B] border border-white/[0.08] text-[11px] font-medium text-zinc-200 tabular-nums transition"
+                      >
+                        {opt.label}
+                      </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {/* Date, Fee & Note compact row */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="block text-[10px] text-zinc-500 mb-1">
                       交易日期
@@ -604,77 +751,12 @@ export default function AssetDetailModal({
                     />
                   </div>
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[10px] text-zinc-500">
-                        {txType === "DIVIDEND"
-                          ? "分红基数/股数"
-                          : `数量 (${unitLabel})`}
-                      </label>
-                      {txType === "SELL" && holding.quantity > 0 && (
-                        <div className="flex items-center gap-1 text-[10px]">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setTxQty(
-                                String(Number((holding.quantity * 0.5).toFixed(4)))
-                              )
-                            }
-                            className="text-amber-400 hover:underline"
-                          >
-                            半仓
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTxQty(String(holding.quantity))}
-                            className="text-amber-400 hover:underline"
-                          >
-                            全仓
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      required
-                      value={txQty}
-                      onChange={(e) => setTxQty(e.target.value)}
-                      placeholder="输入数量"
-                      className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[10px] text-zinc-500">
-                        {txType === "DIVIDEND"
-                          ? `每股分红 (${holding.currency})`
-                          : `成交单价 (${holding.currency})`}
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setTxPrice(String(holding.currentPrice))}
-                        className="text-[10px] text-sky-400 hover:underline"
-                      >
-                        用现价
-                      </button>
-                    </div>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={txPrice}
-                      onChange={(e) => setTxPrice(e.target.value)}
-                      placeholder={`${holding.currentPrice}`}
-                      className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
-                    />
-                  </div>
-                  <div>
                     <label className="block text-[10px] text-zinc-500 mb-1">
-                      手续费/税费 (可选)
+                      手续费 ({holding.currency})
                     </label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="any"
                       min="0"
                       value={txFee}
@@ -683,37 +765,108 @@ export default function AssetDetailModal({
                       className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
                     />
                   </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <label className="block text-[10px] text-zinc-500 mb-1">
+                      备注
+                    </label>
+                    <input
+                      type="text"
+                      value={txNote}
+                      onChange={(e) => setTxNote(e.target.value)}
+                      placeholder="回调加仓 / 止盈"
+                      className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    />
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={txNote}
-                    onChange={(e) => setTxNote(e.target.value)}
-                    placeholder="备注（如：回调加仓、分批止盈、中报分红）"
-                    className="flex-1 bg-black border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isSellInvalid}
-                    className="px-4 py-2 rounded-lg bg-white disabled:opacity-40 text-black text-xs font-semibold hover:bg-zinc-200 transition shrink-0"
-                  >
-                    确认记录{TX_TYPE_LABEL[txType]}
-                  </button>
-                </div>
-
-                {tradePreview && (
+                {/* Longbridge Pre-Trade Summary Strip */}
+                {orderStats && (
                   <div
-                    className={`text-[11px] tabular-nums ${
-                      isSellInvalid ? "text-rose-400" : "text-zinc-400"
+                    className={`rounded-xl border px-3 py-2.5 text-[11px] tabular-nums space-y-1 ${
+                      isSellInvalid
+                        ? "bg-rose-500/10 border-rose-500/25 text-rose-300"
+                        : "bg-black/70 border-white/[0.08] text-zinc-300"
                     }`}
                   >
-                    {tradePreview}
+                    {isSellInvalid ? (
+                      <div>
+                        超出当前持仓数量（最多可减仓 {holding.quantity}{" "}
+                        {unitLabel}）
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-zinc-500">
+                            {txType === "DIVIDEND" ? "分红净额" : "成交总额"}
+                          </span>
+                          <span className="text-white font-semibold">
+                            {sym}
+                            {orderStats.grossAmount.toLocaleString("en-US", {
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-zinc-500">操作后持仓</span>
+                          <span className="text-zinc-100">
+                            {Number(orderStats.nextQty.toFixed(4))} {unitLabel}
+                          </span>
+                        </div>
+                        {txType === "BUY" && (
+                          <div className="col-span-2 flex items-center justify-between pt-0.5 border-t border-white/[0.05]">
+                            <span className="text-zinc-500">加仓后新均价</span>
+                            <span className="text-sky-300 font-medium">
+                              {sym}
+                              {orderStats.nextCost.toFixed(
+                                orderStats.nextCost < 10 ? 3 : 2
+                              )}
+                            </span>
+                          </div>
+                        )}
+                        {txType === "SELL" &&
+                          orderStats.estRealized !== null && (
+                            <div className="col-span-2 flex items-center justify-between pt-0.5 border-t border-white/[0.05]">
+                              <span className="text-zinc-500">预计实现盈亏</span>
+                              <span
+                                className={`font-semibold ${getTrendColorClass(
+                                  orderStats.estRealized,
+                                  colorMode
+                                )}`}
+                              >
+                                {orderStats.estRealized >= 0 ? "+" : "-"}
+                                {sym}
+                                {Math.abs(orderStats.estRealized).toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                      </div>
+                    )}
                   </div>
                 )}
 
+                {/* Longbridge Bold Full-Width Action Button */}
+                <button
+                  type="submit"
+                  disabled={isSellInvalid}
+                  className={`w-full py-3 rounded-xl text-sm font-bold transition disabled:opacity-40 ${
+                    txType === "BUY"
+                      ? buyBtnClass
+                      : txType === "SELL"
+                      ? sellBtnClass
+                      : "bg-violet-500 hover:bg-violet-400 text-white"
+                  }`}
+                >
+                  确认{TX_TYPE_LABEL[txType]}
+                  {orderStats && !isSellInvalid
+                    ? ` · ${sym}${orderStats.grossAmount.toLocaleString(
+                        "en-US",
+                        { maximumFractionDigits: 2 }
+                      )}`
+                    : ""}
+                </button>
+
                 {txFeedback && (
-                  <div className="text-xs text-emerald-400 font-medium">
+                  <div className="text-xs text-emerald-400 font-medium text-center">
                     {txFeedback}
                   </div>
                 )}
@@ -730,6 +883,7 @@ export default function AssetDetailModal({
                 <div className="flex items-center gap-2 flex-1 max-w-xs">
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="any"
                     value={manualPrice}
                     onChange={(e) => setManualPrice(e.target.value)}
@@ -835,147 +989,6 @@ export default function AssetDetailModal({
               )}
             </div>
           )}
-
-          {detailTab === "DIAGNOSIS" && (
-            <div className="rounded-2xl bg-[#0E0E12] border border-white/10 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  技术与持仓诊断
-                </div>
-                {analysisTimestamp && (
-                  <span className="text-[11px] text-zinc-500">
-                    分析于 {analysisTimestamp}
-                  </span>
-                )}
-              </div>
-
-              {iqSignals ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="rounded-xl bg-black border border-white/10 p-3">
-                    <div className="text-zinc-500">均线趋势判定</div>
-                    <div className="text-sm font-bold text-white mt-1">
-                      {iqSignals.trend}
-                    </div>
-                    <div className="text-[11px] text-zinc-400 mt-1 tabular-nums">
-                      MA5 {sym}
-                      {iqSignals.avg5.toFixed(2)} · MA20 {sym}
-                      {iqSignals.avg20.toFixed(2)}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-black border border-white/10 p-3">
-                    <div className="text-zinc-500">近期支撑 / 阻力区</div>
-                    <div className="text-sm font-bold text-teal-400 mt-1 tabular-nums">
-                      支撑 {sym}
-                      {iqSignals.support.toFixed(2)}
-                    </div>
-                    <div className="text-[11px] text-amber-400 mt-1 tabular-nums">
-                      阻力 {sym}
-                      {iqSignals.resistance.toFixed(2)}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-black border border-white/10 p-3">
-                    <div className="text-zinc-500">成本安全垫</div>
-                    <div
-                      className={`text-sm font-bold mt-1 tabular-nums ${getTrendColorClass(
-                        item.unrealizedPnlPct,
-                        colorMode
-                      )}`}
-                    >
-                      {formatPct(item.unrealizedPnlPct)}
-                    </div>
-                    <div className="text-[11px] text-zinc-400 mt-1">
-                      占总市值 {item.weightPct.toFixed(1)}%
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-zinc-400">
-                  点击底部「运行分析」，自动计算当前周期的支撑阻力与均线状态。
-                </p>
-              )}
-              <p className="text-[11px] text-zinc-500">
-                提示：以上技术信号基于历史 K 线统计自动生成，仅作复盘参考，不构成投资建议。
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Bottom Fixed Action Bar */}
-      <div className="sticky bottom-0 z-30 bg-black/90 backdrop-blur-xl border-t border-white/10">
-        <div
-          className={`${
-            expanded ? "max-w-5xl" : "max-w-3xl"
-          } mx-auto px-4 sm:px-6 py-3 flex items-center gap-3`}
-        >
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setTaMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-2 bg-[#141418] hover:bg-[#1E1E24] border border-white/15 rounded-full px-4 py-2.5 text-xs font-medium text-zinc-100 transition"
-            >
-              <span>
-                {isStock
-                  ? fqMode === "qfq"
-                    ? "经典TA · 前复权"
-                    : fqMode === "none"
-                    ? "经典TA · 不复权"
-                    : "经典TA · 后复权"
-                  : chartStyle === "CANDLE"
-                  ? "经典TA · 蜡烛图"
-                  : "经典TA · 走势线"}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-            </button>
-
-            {taMenuOpen && (
-              <div className="absolute bottom-full left-0 mb-2 w-40 rounded-xl bg-[#16161D] border border-white/15 shadow-2xl py-1 z-40">
-                {(isStock
-                  ? [
-                      { id: "qfq", label: "经典TA · 前复权" },
-                      { id: "none", label: "经典TA · 不复权" },
-                      { id: "hfq", label: "经典TA · 后复权" },
-                    ]
-                  : [
-                      { id: "CANDLE", label: "经典TA · 蜡烛图" },
-                      { id: "LINE", label: "经典TA · 走势线" },
-                    ]
-                ).map((opt) => {
-                  const active = isStock
-                    ? fqMode === opt.id
-                    : chartStyle === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        if (isStock) setFqMode(opt.id as AdjustMode);
-                        else setChartStyle(opt.id as ChartStyleMode);
-                        setTaMenuOpen(false);
-                      }}
-                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between transition ${
-                        active
-                          ? "text-white font-semibold bg-white/10"
-                          : "text-zinc-200 hover:bg-white/10"
-                      }`}
-                    >
-                      <span>{opt.label}</span>
-                      {active && <Check className="w-3 h-3 text-emerald-400" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={handleRunAnalysis}
-            className="flex-1 py-2.5 rounded-full bg-white hover:bg-zinc-200 text-black text-sm font-semibold transition"
-          >
-            运行分析
-          </button>
         </div>
       </div>
     </div>
