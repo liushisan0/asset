@@ -36,7 +36,9 @@ import {
   RealHistoryBuildResult,
 } from "@/lib/benchmarkService";
 import RollingNumber from "@/components/RollingNumber";
-import PortfolioTrendChart from "@/components/charts/PortfolioTrendChart";
+import PortfolioTrendChart, {
+  HeroHoverPoint,
+} from "@/components/charts/PortfolioTrendChart";
 import AllocationDonut from "@/components/charts/AllocationDonut";
 import HoldingsTable from "@/components/HoldingsTable";
 import AssetDetailModal from "@/components/AssetDetailModal";
@@ -99,6 +101,7 @@ export default function TerminalDashboardPage() {
   const [realHistoryResult, setRealHistoryResult] =
     useState<RealHistoryBuildResult | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [heroHover, setHeroHover] = useState<HeroHoverPoint | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudVersion, setCloudVersion] = useState(0);
@@ -1364,72 +1367,99 @@ export default function TerminalDashboardPage() {
         {activeTab === "HOME" ? (
           <>
             {/* Hero Market Value & Trend Line */}
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-end justify-between gap-2.5">
-                <div className="min-w-0">
-                  <div className="text-xs text-zinc-400 font-medium">
-                    市值 ({state.baseCurrency})
-                  </div>
-                  <div className="text-[34px] sm:text-[42px] font-bold tracking-tight text-white mt-0.5 tabular-nums leading-tight">
-                    <RollingNumber
-                      value={summary.totalMarketValue}
-                      prefix={CURRENCY_SYMBOL[state.baseCurrency]}
-                      decimals={2}
-                      masked={state.privacyMode}
-                      colorMode={state.colorMode}
-                      trendDelta={summary.dayPnl}
-                    />
-                  </div>
-                  <div
-                    className={`mt-1 text-xs sm:text-sm font-medium tabular-nums flex flex-wrap items-center gap-1.5 ${getTrendColorClass(
-                      summary.dayPnl,
-                      state.colorMode
-                    )}`}
-                  >
-                    <span>{isDayPositive ? "▲" : "▼"}</span>
-                    <span>
-                      {formatMoney(
-                        Math.abs(summary.dayPnl),
-                        state.baseCurrency,
-                        state.privacyMode
-                      )}{" "}
-                      ({Math.abs(summary.dayPnlPct).toFixed(2)}%)
-                    </span>
-                    <span className="text-zinc-500">今日</span>
-                  </div>
-                </div>
+            {(() => {
+              const activeValue = heroHover
+                ? heroHover.value
+                : summary.totalMarketValue;
+              const activeDelta = heroHover
+                ? heroHover.changeValue
+                : summary.dayPnl;
+              const activeDeltaPct = heroHover
+                ? heroHover.changePct
+                : summary.dayPnlPct;
+              const activeIsPositive = activeDelta >= 0;
+              return (
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-end justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs text-zinc-400 font-medium flex items-center gap-2">
+                        <span>市值 ({state.baseCurrency})</span>
+                        {heroHover && (
+                          <span className="px-2 py-0.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-[10px] text-zinc-200 tabular-nums">
+                            {heroHover.dateLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[34px] sm:text-[42px] font-bold tracking-tight text-white mt-0.5 tabular-nums leading-tight">
+                        <RollingNumber
+                          value={activeValue}
+                          prefix={CURRENCY_SYMBOL[state.baseCurrency]}
+                          decimals={2}
+                          masked={state.privacyMode}
+                          colorMode={state.colorMode}
+                          trendDelta={activeDelta}
+                          flashOnTick={!heroHover}
+                        />
+                      </div>
+                      <div
+                        className={`mt-1 text-xs sm:text-sm font-medium tabular-nums flex flex-wrap items-center gap-1.5 ${getTrendColorClass(
+                          activeDelta,
+                          state.colorMode
+                        )}`}
+                      >
+                        <span>{activeIsPositive ? "▲" : "▼"}</span>
+                        <span>
+                          {formatMoney(
+                            Math.abs(activeDelta),
+                            state.baseCurrency,
+                            state.privacyMode
+                          )}{" "}
+                          ({Math.abs(activeDeltaPct).toFixed(2)}%)
+                        </span>
+                        <span className="text-zinc-500">
+                          {heroHover
+                            ? range === "1D"
+                              ? "较昨收"
+                              : "区间累计"
+                            : "今日"}
+                        </span>
+                      </div>
+                    </div>
 
-                {/* Compact Range Selector */}
-                <div className="inline-flex items-center gap-1 bg-[#111115] p-1 rounded-full border border-white/[0.07]">
-                  {TIME_RANGES.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setRange(r)}
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition ${
-                        range === r
-                          ? "bg-white text-black font-semibold"
-                          : "text-zinc-500 hover:text-zinc-200"
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                    {/* Compact Range Selector */}
+                    <div className="inline-flex items-center gap-1 bg-[#111115] p-1 rounded-full border border-white/[0.07]">
+                      {TIME_RANGES.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setRange(r)}
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition ${
+                            range === r
+                              ? "bg-white text-black font-semibold"
+                              : "text-zinc-500 hover:text-zinc-200"
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <PortfolioTrendChart
-                history={syncedHistory}
-                baseCurrency={state.baseCurrency}
-                fxRates={state.fxRates}
-                colorMode={state.colorMode}
-                privacyMode={state.privacyMode}
-                range={range}
-                dayPnl={summary.dayPnl}
-                mode="HERO_LINE"
-                height={155}
-              />
-            </section>
+                  <PortfolioTrendChart
+                    history={syncedHistory}
+                    baseCurrency={state.baseCurrency}
+                    fxRates={state.fxRates}
+                    colorMode={state.colorMode}
+                    privacyMode={state.privacyMode}
+                    range={range}
+                    dayPnl={summary.dayPnl}
+                    mode="HERO_LINE"
+                    height={155}
+                    onHeroHover={setHeroHover}
+                  />
+                </section>
+              );
+            })()}
 
             {/* Watchlist & Holdings Section */}
             <section className="space-y-2">

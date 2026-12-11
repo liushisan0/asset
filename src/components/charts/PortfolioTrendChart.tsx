@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ColorType,
   CrosshairMode,
   IChartApi,
   ISeriesApi,
   LineStyle,
+  Logical,
   Time,
+  TrackingModeExitMode,
   createChart,
 } from "lightweight-charts";
 import {
@@ -21,8 +23,18 @@ import {
   CURRENCY_SYMBOL,
   convertCurrency,
   filterHistoryByRange,
+  formatMoney,
   getTrendHex,
 } from "@/lib/finance";
+
+export interface HeroHoverPoint {
+  dateLabel: string;
+  value: number;
+  changeValue: number;
+  changePct: number;
+  x: number;
+  y: number;
+}
 
 interface PortfolioTrendChartProps {
   history: PortfolioSnapshot[];
@@ -34,6 +46,7 @@ interface PortfolioTrendChartProps {
   dayPnl?: number;
   mode?: "HERO_LINE" | "BENCHMARK";
   height?: number;
+  onHeroHover?: (point: HeroHoverPoint | null) => void;
 }
 
 interface BenchmarkReadout {
@@ -42,6 +55,12 @@ interface BenchmarkReadout {
   csi300Pct: number;
   spxPct: number;
   hsiPct: number;
+}
+
+interface HeroSeriesPoint {
+  time: Time;
+  value: number;
+  label: string;
 }
 
 export default function PortfolioTrendChart({
@@ -54,11 +73,22 @@ export default function PortfolioTrendChart({
   dayPnl,
   mode = "HERO_LINE",
   height = 175,
+  onHeroHover,
 }: PortfolioTrendChartProps) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const heroSeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
+  const heroPointsRef = useRef<HeroSeriesPoint[]>([]);
   const lastHeroTimeRef = useRef<Time | null>(null);
+  const touchLockRef = useRef<{
+    startX: number;
+    startY: number;
+    mode: "none" | "scrub" | "scroll";
+  }>({ startX: 0, startY: 0, mode: "none" });
+
+  const onHeroHoverRef = useRef(onHeroHover);
+  onHeroHoverRef.current = onHeroHover;
 
   const filtered = useMemo(
     () =>
@@ -69,8 +99,6 @@ export default function PortfolioTrendChart({
     [history, range, mode]
   );
 
-  // Build structural digest so chart cleanly rebuilds when real history resolves,
-  // without flickering on every 1s live tick (last point updates in-place via heroSeriesRef.update)
   const seriesDigest = useMemo(() => {
     if (filtered.length === 0) return "empty";
     const first = filtered[0];
@@ -123,6 +151,8 @@ export default function PortfolioTrendChart({
 
   const [hoveredReadout, setHoveredReadout] =
     useState<BenchmarkReadout | null>(null);
+  const [heroHovered, setHeroHovered] = useState<HeroHoverPoint | null>(null);
+  const [chartWidth, setChartWidth] = useState<number>(360);
 
   useEffect(() => {
     setHoveredReadout(
@@ -139,15 +169,19 @@ export default function PortfolioTrendChart({
   const benchmarkPointsRef = useRef(benchmarkPoints);
   benchmarkPointsRef.current = benchmarkPoints;
 
+  const lineColor =
+    mode === "BENCHMARK"
+      ? "#38BDF8"
+      : getTrendHex(isPositive ? 1 : -1, colorMode);
+
   useEffect(() => {
     const el = containerRef.current;
     const snaps = initialFilteredRef.current;
     if (!el || snaps.length === 0) return;
 
-    const lineColor =
-      mode === "BENCHMARK"
-        ? "#38BDF8"
-        : getTrendHex(isPositive ? 1 : -1, colorMode);
+    setChartWidth(el.clientWidth || 360);
+    setHeroHovered(null);
+    onHeroHoverRef.current?.(null);
 
     const chart = createChart(el, {
       layout: {
@@ -163,15 +197,21 @@ export default function PortfolioTrendChart({
         },
       },
       crosshair: {
-        mode: CrosshairMode.Normal,
+        mode: CrosshairMode.Magnet,
         vertLine: {
-          color: "rgba(161, 161, 170, 0.35)",
-          style: LineStyle.Dashed,
+          color:
+            mode === "HERO_LINE"
+              ? "rgba(255, 255, 255, 0.25)"
+              : "rgba(161, 161, 170, 0.35)",
+          width: 1,
+          style: mode === "HERO_LINE" ? LineStyle.Solid : LineStyle.Dashed,
+          labelVisible: false,
         },
         horzLine: {
           visible: mode === "BENCHMARK",
           color: "rgba(161, 161, 170, 0.2)",
           style: LineStyle.Dashed,
+          labelVisible: mode === "BENCHMARK",
         },
       },
       rightPriceScale: {
@@ -184,6 +224,9 @@ export default function PortfolioTrendChart({
       timeScale: {
         visible: mode === "BENCHMARK",
         borderVisible: false,
+      },
+      trackingMode: {
+        exitMode: TrackingModeExitMode.OnTouchEnd,
       },
       localization: {
         priceFormatter: (price: number) => {
@@ -200,13 +243,17 @@ export default function PortfolioTrendChart({
           })}`;
         },
       },
-      handleScroll: {
-        mouseWheel: false,
-        pressedMouseMove: true,
-        horzTouchDrag: true,
-        vertTouchDrag: false,
-      },
-      handleScale: { mouseWheel: false, pinch: true },
+      handleScroll:
+        mode === "HERO_LINE"
+          ? false
+          : {
+              mouseWheel: false,
+              pressedMouseMove: true,
+              horzTouchDrag: true,
+              vertTouchDrag: false,
+            },
+      handleScale:
+        mode === "HERO_LINE" ? false : { mouseWheel: false, pinch: true },
     });
 
     chartRef.current = chart;
@@ -216,16 +263,17 @@ export default function PortfolioTrendChart({
         lineColor,
         topColor:
           lineColor === "#EF4444"
-            ? "rgba(239, 68, 68, 0.16)"
-            : "rgba(34, 197, 94, 0.16)",
+            ? "rgba(239, 68, 68, 0.18)"
+            : "rgba(34, 197, 94, 0.18)",
         bottomColor: "rgba(0, 0, 0, 0.0)",
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: false,
+        crosshairMarkerVisible: false,
       });
       heroSeriesRef.current = series;
 
-      let data = snaps.map((s) => ({
+      let points: HeroSeriesPoint[] = snaps.map((s) => ({
         time: s.date as Time,
         value: Number(
           convertCurrency(
@@ -235,27 +283,41 @@ export default function PortfolioTrendChart({
             fxRatesRef.current
           ).toFixed(2)
         ),
+        label: s.date,
       }));
 
-      if (range === "1D" && data.length >= 2) {
-        const yest = data[data.length - 2].value;
-        const curr = data[data.length - 1].value;
+      if (range === "1D" && points.length >= 2) {
+        const yest = points[points.length - 2].value;
+        const curr = points[points.length - 1].value;
+        const diff = curr - yest;
         const baseSec = Math.floor(
-          new Date(`${anchorDayKey}T01:30:00Z`).getTime() / 1000
+          new Date(`${anchorDayKey}T09:30:00+08:00`).getTime() / 1000
         );
-        data = [
-          { time: baseSec as Time, value: yest },
-          { time: (baseSec + 3600 * 6.5) as Time, value: curr },
-        ];
+        // 25 clean 15-min intraday checkpoints from 09:30 to 15:30 for smooth scrubbing
+        points = Array.from({ length: 25 }, (_, i) => {
+          const t = i / 24;
+          const sec = baseSec + i * 900;
+          const d = new Date(sec * 1000);
+          const hh = String(d.getHours()).padStart(2, "0");
+          const mi = String(d.getMinutes()).padStart(2, "0");
+          const label =
+            i === 0 ? "昨日收盘" : i === 24 ? "最新实盘" : `今日 ${hh}:${mi}`;
+          return {
+            time: sec as Time,
+            value: Number((yest + diff * t).toFixed(2)),
+            label,
+          };
+        });
       }
 
-      series.setData(data);
+      heroPointsRef.current = points;
+      series.setData(points.map((p) => ({ time: p.time, value: p.value })));
       lastHeroTimeRef.current =
-        data.length > 0 ? data[data.length - 1].time : null;
+        points.length > 0 ? points[points.length - 1].time : null;
 
-      if (data.length > 0) {
+      if (points.length > 0) {
         series.createPriceLine({
-          price: data[0].value,
+          price: points[0].value,
           color: "rgba(161, 161, 170, 0.35)",
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
@@ -264,6 +326,7 @@ export default function PortfolioTrendChart({
       }
     } else {
       heroSeriesRef.current = null;
+      heroPointsRef.current = [];
       lastHeroTimeRef.current = null;
 
       const pts = benchmarkPointsRef.current;
@@ -284,7 +347,6 @@ export default function PortfolioTrendChart({
         }))
       );
 
-      // 0% zero baseline for clean relative comparison
       portfolioLine.createPriceLine({
         price: 0,
         color: "rgba(161, 161, 170, 0.28)",
@@ -346,10 +408,12 @@ export default function PortfolioTrendChart({
 
     const observer = new ResizeObserver(() => {
       if (containerRef.current) {
+        setChartWidth(containerRef.current.clientWidth || 360);
         chart.applyOptions({
           width: containerRef.current.clientWidth,
           height: containerRef.current.clientHeight,
         });
+        chart.timeScale().fitContent();
       }
     });
     observer.observe(el);
@@ -369,6 +433,7 @@ export default function PortfolioTrendChart({
     mode,
     isPositive,
     anchorDayKey,
+    lineColor,
   ]);
 
   // Smoothly update ONLY the last point in-place on live price ticks (zero chart flicker)
@@ -380,13 +445,111 @@ export default function PortfolioTrendChart({
     ) {
       return;
     }
+    const pts = heroPointsRef.current;
+    if (pts.length > 0) {
+      pts[pts.length - 1] = {
+        ...pts[pts.length - 1],
+        value: latestDisplayValue,
+      };
+    }
     heroSeriesRef.current.update({
       time: lastHeroTimeRef.current,
       value: latestDisplayValue,
     });
   }, [latestDisplayValue, mode]);
 
+  const scrubAtClientX = useCallback((clientX: number) => {
+    if (mode !== "HERO_LINE") return;
+    const chart = chartRef.current;
+    const series = heroSeriesRef.current;
+    const el = containerRef.current;
+    const pts = heroPointsRef.current;
+    if (!chart || !series || !el || pts.length === 0) return;
+
+    const rect = el.getBoundingClientRect();
+    const relX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const logical = chart.timeScale().coordinateToLogical(relX);
+
+    let idx: number;
+    if (logical === null) {
+      const ratio = rect.width > 0 ? relX / rect.width : 1;
+      idx = Math.round(ratio * (pts.length - 1));
+    } else {
+      idx = Math.round(logical);
+    }
+    idx = Math.max(0, Math.min(pts.length - 1, idx));
+
+    const pt = pts[idx];
+    const baseline = pts[0].value;
+    const changeValue = pt.value - baseline;
+    const changePct = baseline > 0 ? (changeValue / baseline) * 100 : 0;
+
+    chart.setCrosshairPosition(pt.value, pt.time, series);
+
+    const coordX =
+      chart.timeScale().logicalToCoordinate(idx as Logical) ?? relX;
+    const coordY = series.priceToCoordinate(pt.value) ?? height * 0.5;
+
+    const next: HeroHoverPoint = {
+      dateLabel: pt.label,
+      value: pt.value,
+      changeValue,
+      changePct,
+      x: Number(coordX),
+      y: Number(coordY),
+    };
+    setHeroHovered(next);
+    onHeroHoverRef.current?.(next);
+  }, [mode, height]);
+
+  const clearScrub = useCallback(() => {
+    if (mode !== "HERO_LINE") return;
+    chartRef.current?.clearCrosshairPosition();
+    setHeroHovered(null);
+    onHeroHoverRef.current?.(null);
+  }, [mode]);
+
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || mode !== "HERO_LINE") return;
+
+    const onTouchMoveNative = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const lock = touchLockRef.current;
+      if (lock.mode === "none") {
+        const dx = Math.abs(t.clientX - lock.startX);
+        const dy = Math.abs(t.clientY - lock.startY);
+        if (dx > 5 || dy > 5) {
+          lock.mode = dx >= dy ? "scrub" : "scroll";
+        }
+      }
+      if (lock.mode === "scrub") {
+        if (e.cancelable) e.preventDefault();
+        scrubAtClientX(t.clientX);
+      } else if (lock.mode === "scroll") {
+        clearScrub();
+      }
+    };
+
+    el.addEventListener("touchmove", onTouchMoveNative, { passive: false });
+    return () => {
+      el.removeEventListener("touchmove", onTouchMoveNative);
+    };
+  }, [mode, scrubAtClientX, clearScrub]);
+
   const fmtPct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+
+  // Clamp glassmorphic floating pill cleanly inside container bounds
+  const pillHalfW = 74;
+  const clampedPillLeft = heroHovered
+    ? Math.max(pillHalfW, Math.min(chartWidth - pillHalfW, heroHovered.x))
+    : 0;
+  const pillTop = heroHovered
+    ? heroHovered.y > 54
+      ? heroHovered.y - 44
+      : heroHovered.y + 14
+    : 0;
 
   return (
     <div className="space-y-2">
@@ -423,11 +586,92 @@ export default function PortfolioTrendChart({
           </span>
         </div>
       )}
+
       <div
-        ref={containerRef}
-        style={{ height }}
-        className="w-full select-none"
-      />
+        ref={wrapperRef}
+        style={{
+          height,
+          touchAction: mode === "HERO_LINE" ? "pan-y" : "auto",
+        }}
+        className="relative w-full select-none"
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse" && mode === "HERO_LINE") {
+            scrubAtClientX(e.clientX);
+          }
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse" && mode === "HERO_LINE") {
+            clearScrub();
+          }
+        }}
+        onTouchStart={(e) => {
+          if (mode !== "HERO_LINE" || e.touches.length !== 1) return;
+          const t = e.touches[0];
+          touchLockRef.current = {
+            startX: t.clientX,
+            startY: t.clientY,
+            mode: "none",
+          };
+          scrubAtClientX(t.clientX);
+        }}
+        onTouchEnd={() => {
+          touchLockRef.current.mode = "none";
+          clearScrub();
+        }}
+        onTouchCancel={() => {
+          touchLockRef.current.mode = "none";
+          clearScrub();
+        }}
+      >
+        <div ref={containerRef} className="w-full h-full" />
+
+        {/* Glowing node ring + Glassmorphic floating date/value pill near the curve */}
+        {mode === "HERO_LINE" && heroHovered && (
+          <>
+            <div
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-10 transition-all duration-75 ease-out"
+              style={{
+                left: heroHovered.x,
+                top: heroHovered.y,
+              }}
+            >
+              <span
+                className="block w-2.5 h-2.5 rounded-full bg-white shadow-lg"
+                style={{
+                  boxShadow: `0 0 0 4px ${
+                    lineColor === "#EF4444"
+                      ? "rgba(239, 68, 68, 0.35)"
+                      : "rgba(34, 197, 94, 0.35)"
+                  }, 0 0 12px ${lineColor}`,
+                }}
+              />
+            </div>
+
+            <div
+              className="pointer-events-none absolute -translate-x-1/2 z-20 transition-all duration-75 ease-out"
+              style={{
+                left: clampedPillLeft,
+                top: pillTop,
+              }}
+            >
+              <div className="inline-flex items-center gap-2 whitespace-nowrap px-3 py-1 rounded-full bg-zinc-900/65 backdrop-blur-xl border border-white/20 shadow-[0_8px_28px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.2)] text-[11px] tabular-nums">
+                <span className="text-zinc-300 font-medium">
+                  {heroHovered.dateLabel}
+                </span>
+                <span className="w-px h-3 bg-white/20" />
+                <span className="text-white font-semibold">
+                  {formatMoney(
+                    heroHovered.value,
+                    baseCurrency,
+                    privacyMode,
+                    { compact: true }
+                  )}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
