@@ -213,6 +213,7 @@ export default function AssetDetailChart({
         background: { type: ColorType.Solid, color: "#000000" },
         textColor: "#71717A",
         fontFamily: "Inter, system-ui, sans-serif",
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: "rgba(255,255,255,0.035)" },

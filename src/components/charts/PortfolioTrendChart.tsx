@@ -188,6 +188,7 @@ export default function PortfolioTrendChart({
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: "#71717A",
         fontFamily: "Inter, system-ui, sans-serif",
+        attributionLogo: false,
       },
       grid: {
         vertLines: { visible: false },

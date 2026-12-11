@@ -9,6 +9,7 @@ import {
   getTrendColorClass,
 } from "@/lib/finance";
 import AssetIcon from "@/components/AssetIcon";
+import DarkDatePicker from "@/components/DarkDatePicker";
 
 interface EditPositionModalProps {
   item: ComputedHolding | null;
@@ -168,11 +169,11 @@ export default function EditPositionModal({
             <label className="text-sm text-zinc-200">
               {isCash ? "更新日期" : "开仓日期"}
             </label>
-            <input
-              type="date"
+            <DarkDatePicker
               value={openDate}
-              onChange={(e) => setOpenDate(e.target.value)}
-              className="bg-transparent text-right text-sm text-zinc-300 focus:outline-none tabular-nums [color-scheme:dark]"
+              onChange={setOpenDate}
+              align="right"
+              className="bg-transparent border-white/10 text-zinc-200"
             />
           </div>
         </div>

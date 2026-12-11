@@ -36,6 +36,7 @@ import AssetDetailChart, {
 import RollingNumber from "@/components/RollingNumber";
 import AssetIcon from "@/components/AssetIcon";
 import DarkSelect from "@/components/DarkSelect";
+import DarkDatePicker from "@/components/DarkDatePicker";
 
 interface AssetDetailModalProps {
   item: ComputedHolding | null;
@@ -271,7 +272,17 @@ export default function AssetDetailModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black text-zinc-100 flex flex-col overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 bg-black text-zinc-100 flex flex-col overflow-hidden"
+      onFocusCapture={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+          setTimeout(() => {
+            el.scrollIntoView({ block: "center", behavior: "smooth" });
+          }, 180);
+        }
+      }}
+    >
       <div
         className={`flex-1 overflow-y-auto pb-24 ${
           expanded ? "max-w-5xl" : "max-w-3xl"
@@ -586,11 +597,10 @@ export default function AssetDetailModal({
                     <label className="block text-[10px] text-zinc-500 mb-1">
                       交易日期
                     </label>
-                    <input
-                      type="date"
+                    <DarkDatePicker
                       value={txDate}
-                      onChange={(e) => setTxDate(e.target.value)}
-                      className="w-full bg-black border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 [color-scheme:dark]"
+                      onChange={setTxDate}
+                      className="w-full"
                     />
                   </div>
                   <div>
