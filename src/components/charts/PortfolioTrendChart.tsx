@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ColorType,
   CrosshairMode,
@@ -36,6 +36,14 @@ interface PortfolioTrendChartProps {
   height?: number;
 }
 
+interface BenchmarkReadout {
+  date: string;
+  portfolioPct: number;
+  csi300Pct: number;
+  spxPct: number;
+  hsiPct: number;
+}
+
 export default function PortfolioTrendChart({
   history,
   baseCurrency,
@@ -61,7 +69,16 @@ export default function PortfolioTrendChart({
     [history, range, mode]
   );
 
-  // Build initial series data only when structural params (range/currency/mode/colorMode/privacy) change
+  // Build structural digest so chart cleanly rebuilds when real history resolves,
+  // without flickering on every 1s live tick (last point updates in-place via heroSeriesRef.update)
+  const seriesDigest = useMemo(() => {
+    if (filtered.length === 0) return "empty";
+    const first = filtered[0];
+    const last = filtered[filtered.length - 1];
+    const mid = filtered[Math.floor(filtered.length / 2)];
+    return `${filtered.length}:${first.date}:${first.twrIndex}:${first.csi300Index}:${mid.twrIndex}:${last.date}:${last.csi300Index}`;
+  }, [filtered]);
+
   const firstSnap = filtered[0];
   const lastSnap = filtered[filtered.length - 1];
   const periodReturnPct =
@@ -74,9 +91,7 @@ export default function PortfolioTrendChart({
       : 0;
 
   const isPositive = periodReturnPct >= 0;
-
-  // Deterministic anchor date for 1D intraday points so timestamps never shift per render
-  const anchorDayKey = lastSnap?.date ?? "2026-12-10";
+  const anchorDayKey = lastSnap?.date ?? "2026-12-11";
 
   const latestDisplayValue = useMemo(() => {
     if (!lastSnap) return 0;
@@ -90,10 +105,39 @@ export default function PortfolioTrendChart({
     );
   }, [lastSnap, baseCurrency, fxRates]);
 
+  const benchmarkPoints = useMemo(() => {
+    if (mode !== "BENCHMARK" || filtered.length === 0) return [];
+    const baseTwr = filtered[0].twrIndex || 100;
+    const baseCsi = filtered[0].csi300Index || 100;
+    const baseSpx = filtered[0].sp500Index || 100;
+    const baseHsi = filtered[0].hsiIndex || 100;
+
+    return filtered.map((s) => ({
+      date: s.date,
+      portfolioPct: Number((((s.twrIndex - baseTwr) / baseTwr) * 100).toFixed(2)),
+      csi300Pct: Number((((s.csi300Index - baseCsi) / baseCsi) * 100).toFixed(2)),
+      spxPct: Number((((s.sp500Index - baseSpx) / baseSpx) * 100).toFixed(2)),
+      hsiPct: Number((((s.hsiIndex - baseHsi) / baseHsi) * 100).toFixed(2)),
+    }));
+  }, [filtered, mode]);
+
+  const [hoveredReadout, setHoveredReadout] =
+    useState<BenchmarkReadout | null>(null);
+
+  useEffect(() => {
+    setHoveredReadout(
+      benchmarkPoints.length > 0
+        ? benchmarkPoints[benchmarkPoints.length - 1]
+        : null
+    );
+  }, [benchmarkPoints]);
+
   const initialFilteredRef = useRef(filtered);
   initialFilteredRef.current = filtered;
   const fxRatesRef = useRef(fxRates);
   fxRatesRef.current = fxRates;
+  const benchmarkPointsRef = useRef(benchmarkPoints);
+  benchmarkPointsRef.current = benchmarkPoints;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -125,7 +169,9 @@ export default function PortfolioTrendChart({
           style: LineStyle.Dashed,
         },
         horzLine: {
-          visible: false,
+          visible: mode === "BENCHMARK",
+          color: "rgba(161, 161, 170, 0.2)",
+          style: LineStyle.Dashed,
         },
       },
       rightPriceScale: {
@@ -154,7 +200,12 @@ export default function PortfolioTrendChart({
           })}`;
         },
       },
-      handleScroll: { mouseWheel: false, pressedMouseMove: true },
+      handleScroll: {
+        mouseWheel: false,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
       handleScale: { mouseWheel: false, pinch: true },
     });
 
@@ -187,24 +238,15 @@ export default function PortfolioTrendChart({
       }));
 
       if (range === "1D" && data.length >= 2) {
-        const yest = data[0].value;
+        const yest = data[data.length - 2].value;
         const curr = data[data.length - 1].value;
-        const diff = curr - yest;
         const baseSec = Math.floor(
-          new Date(`${anchorDayKey}T00:00:00Z`).getTime() / 1000
+          new Date(`${anchorDayKey}T01:30:00Z`).getTime() / 1000
         );
-        data = Array.from({ length: 24 }, (_, i) => {
-          const t = i / 23;
-          const wave =
-            i === 0 || i === 23
-              ? 0
-              : Math.sin(i * 0.65) * Math.abs(diff) * 0.22 +
-                Math.cos(i * 1.1) * Math.abs(diff) * 0.12;
-          return {
-            time: (baseSec + i * 3600) as Time,
-            value: Number((yest + diff * t + wave).toFixed(2)),
-          };
-        });
+        data = [
+          { time: baseSec as Time, value: yest },
+          { time: (baseSec + 3600 * 6.5) as Time, value: curr },
+        ];
       }
 
       series.setData(data);
@@ -224,24 +266,32 @@ export default function PortfolioTrendChart({
       heroSeriesRef.current = null;
       lastHeroTimeRef.current = null;
 
-      const baseTwr = snaps[0].twrIndex || 100;
-      const baseCsi = snaps[0].csi300Index || 100;
-      const baseSpx = snaps[0].sp500Index || 100;
-      const baseHsi = snaps[0].hsiIndex || 100;
+      const pts = benchmarkPointsRef.current;
+      const byDate = new Map<string, BenchmarkReadout>();
+      pts.forEach((p) => byDate.set(p.date, p));
 
       const portfolioLine = chart.addAreaSeries({
         lineColor: "#38BDF8",
         topColor: "rgba(56, 189, 248, 0.18)",
         bottomColor: "rgba(0, 0, 0, 0)",
         lineWidth: 2,
-        title: "我的组合(TWR)",
+        title: "我的组合",
       });
       portfolioLine.setData(
-        snaps.map((s) => ({
-          time: s.date as Time,
-          value: Number((((s.twrIndex - baseTwr) / baseTwr) * 100).toFixed(2)),
+        pts.map((p) => ({
+          time: p.date as Time,
+          value: p.portfolioPct,
         }))
       );
+
+      // 0% zero baseline for clean relative comparison
+      portfolioLine.createPriceLine({
+        price: 0,
+        color: "rgba(161, 161, 170, 0.28)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: false,
+      });
 
       const csiSeries = chart.addLineSeries({
         color: "#F59E0B",
@@ -250,11 +300,9 @@ export default function PortfolioTrendChart({
         title: "沪深300",
       });
       csiSeries.setData(
-        snaps.map((s) => ({
-          time: s.date as Time,
-          value: Number(
-            (((s.csi300Index - baseCsi) / baseCsi) * 100).toFixed(2)
-          ),
+        pts.map((p) => ({
+          time: p.date as Time,
+          value: p.csi300Pct,
         }))
       );
 
@@ -265,11 +313,9 @@ export default function PortfolioTrendChart({
         title: "标普500",
       });
       spxSeries.setData(
-        snaps.map((s) => ({
-          time: s.date as Time,
-          value: Number(
-            (((s.sp500Index - baseSpx) / baseSpx) * 100).toFixed(2)
-          ),
+        pts.map((p) => ({
+          time: p.date as Time,
+          value: p.spxPct,
         }))
       );
 
@@ -280,13 +326,20 @@ export default function PortfolioTrendChart({
         title: "恒生指数",
       });
       hsiSeries.setData(
-        snaps.map((s) => ({
-          time: s.date as Time,
-          value: Number(
-            (((s.hsiIndex - baseHsi) / baseHsi) * 100).toFixed(2)
-          ),
+        pts.map((p) => ({
+          time: p.date as Time,
+          value: p.hsiPct,
         }))
       );
+
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time) {
+          setHoveredReadout(pts[pts.length - 1] ?? null);
+          return;
+        }
+        const match = byDate.get(String(param.time));
+        if (match) setHoveredReadout(match);
+      });
     }
 
     chart.timeScale().fitContent();
@@ -307,7 +360,16 @@ export default function PortfolioTrendChart({
       chartRef.current = null;
       heroSeriesRef.current = null;
     };
-  }, [baseCurrency, colorMode, privacyMode, range, mode, isPositive, anchorDayKey]);
+  }, [
+    seriesDigest,
+    baseCurrency,
+    colorMode,
+    privacyMode,
+    range,
+    mode,
+    isPositive,
+    anchorDayKey,
+  ]);
 
   // Smoothly update ONLY the last point in-place on live price ticks (zero chart flicker)
   useEffect(() => {
@@ -324,11 +386,48 @@ export default function PortfolioTrendChart({
     });
   }, [latestDisplayValue, mode]);
 
+  const fmtPct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+
   return (
-    <div
-      ref={containerRef}
-      style={{ height }}
-      className="w-full select-none"
-    />
+    <div className="space-y-2">
+      {mode === "BENCHMARK" && hoveredReadout && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums bg-black/60 border border-white/[0.06] rounded-xl px-3 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-mono text-zinc-500">
+              {hoveredReadout.date}
+            </span>
+            <span className="text-sky-400 font-semibold">
+              组合 {fmtPct(hoveredReadout.portfolioPct)}
+            </span>
+            <span className="text-amber-400">
+              沪深300 {fmtPct(hoveredReadout.csi300Pct)}
+            </span>
+            <span className="text-violet-400">
+              标普500 {fmtPct(hoveredReadout.spxPct)}
+            </span>
+            <span className="text-rose-400">
+              恒指 {fmtPct(hoveredReadout.hsiPct)}
+            </span>
+          </div>
+          <span className="text-zinc-400">
+            超额(vs沪深300){" "}
+            <span
+              className={
+                hoveredReadout.portfolioPct - hoveredReadout.csi300Pct >= 0
+                  ? "text-emerald-400 font-semibold"
+                  : "text-rose-400 font-semibold"
+              }
+            >
+              {fmtPct(hoveredReadout.portfolioPct - hoveredReadout.csi300Pct)}
+            </span>
+          </span>
+        </div>
+      )}
+      <div
+        ref={containerRef}
+        style={{ height }}
+        className="w-full select-none"
+      />
+    </div>
   );
 }

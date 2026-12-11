@@ -168,7 +168,17 @@ export default function AccountModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start justify-center pt-8 sm:pt-12 px-4 overflow-y-auto pb-12">
+    <div
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-start justify-center pt-4 sm:pt-12 px-3 sm:px-4 overflow-y-auto overscroll-contain pb-8"
+      onFocusCapture={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+          setTimeout(() => {
+            el.scrollIntoView({ block: "center", behavior: "smooth" });
+          }, 180);
+        }
+      }}
+    >
       <div className="w-full max-w-md rounded-2xl bg-[#111116] border border-white/15 p-5 space-y-4 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between">

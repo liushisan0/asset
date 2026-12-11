@@ -8,12 +8,17 @@ import {
   ISeriesApi,
   LineStyle,
   SeriesMarker,
+  TickMarkType,
   Time,
   createChart,
 } from "lightweight-charts";
 import { SlidersHorizontal } from "lucide-react";
 import { AssetHolding, ColorSchemeMode } from "@/types/asset";
-import { CURRENCY_SYMBOL, getTrendHex } from "@/lib/finance";
+import {
+  CURRENCY_SYMBOL,
+  getTrendColorClass,
+  getTrendHex,
+} from "@/lib/finance";
 import { requestKlines } from "@/lib/klinesService";
 
 export type KlinePeriod = "day" | "week" | "month" | "year";
@@ -61,14 +66,40 @@ function computeMA(candles: CandlePoint[], windowSize: number) {
   return out;
 }
 
-function formatTimeLabel(t: string | number): string {
-  if (typeof t === "string") return t;
+function formatTimeLabel(t: string | number, period: KlinePeriod): string {
+  if (typeof t === "string") {
+    if (period === "year") return `${t.slice(0, 4)}年`;
+    if (period === "month") return t.slice(0, 7);
+    return t;
+  }
   const d = new Date(t * 1000);
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   const hh = String(d.getHours()).padStart(2, "0");
   const mi = String(d.getMinutes()).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function sanitizeFallbackCandles(
+  hist: { time: string; value: number }[]
+): CandlePoint[] {
+  const byTime = new Map<string, CandlePoint>();
+  for (let i = 0; i < hist.length; i++) {
+    const pt = hist[i];
+    if (!pt?.time || !Number.isFinite(pt.value) || pt.value <= 0) continue;
+    const prev = i > 0 && hist[i - 1].value > 0 ? hist[i - 1].value : pt.value;
+    byTime.set(pt.time, {
+      time: pt.time,
+      open: prev,
+      high: Math.max(prev, pt.value),
+      low: Math.min(prev, pt.value),
+      close: pt.value,
+      volume: 0,
+    });
+  }
+  return Array.from(byTime.values()).sort((a, b) =>
+    String(a.time).localeCompare(String(b.time))
+  );
 }
 
 export default function AssetDetailChart({
@@ -86,16 +117,18 @@ export default function AssetDetailChart({
 }: AssetDetailChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const mainSeriesRef = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Area"> | null>(null);
+  const mainSeriesRef = useRef<
+    ISeriesApi<"Candlestick"> | ISeriesApi<"Area"> | null
+  >(null);
   const lastCandleRef = useRef<CandlePoint | null>(null);
   const priceHistoryRef = useRef(holding.priceHistory);
   priceHistoryRef.current = holding.priceHistory;
   const [candles, setCandles] = useState<CandlePoint[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isFallbackData, setIsFallbackData] = useState(false);
   const [hoveredCandle, setHoveredCandle] = useState<CandlePoint | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const isIntraday = false;
   const supportsMarketKlines =
     holding.category === "A_SHARE" ||
     holding.category === "US_STOCK" ||
@@ -104,21 +137,11 @@ export default function AssetDetailChart({
 
   useEffect(() => {
     let active = true;
-    const hist = priceHistoryRef.current;
-    const fallback: CandlePoint[] = hist.map((pt, i) => {
-      const prev = i > 0 ? hist[i - 1].value : pt.value;
-      return {
-        time: pt.time,
-        open: prev,
-        high: Math.max(prev, pt.value),
-        low: Math.min(prev, pt.value),
-        close: pt.value,
-        volume: 0,
-      };
-    });
+    const fallback = sanitizeFallbackCandles(priceHistoryRef.current);
 
     if (!supportsMarketKlines) {
       setCandles(fallback);
+      setIsFallbackData(true);
       lastCandleRef.current = fallback[fallback.length - 1] ?? null;
       setHoveredCandle(fallback[fallback.length - 1] ?? null);
       onCandlesLoaded?.(fallback);
@@ -131,11 +154,13 @@ export default function AssetDetailChart({
         if (!active) return;
         if (data.ok && Array.isArray(data.candles) && data.candles.length > 0) {
           setCandles(data.candles);
+          setIsFallbackData(false);
           lastCandleRef.current = data.candles[data.candles.length - 1];
           setHoveredCandle(data.candles[data.candles.length - 1]);
           onCandlesLoaded?.(data.candles);
         } else {
           setCandles(fallback);
+          setIsFallbackData(true);
           lastCandleRef.current = fallback[fallback.length - 1] ?? null;
           setHoveredCandle(fallback[fallback.length - 1] ?? null);
           onCandlesLoaded?.(fallback);
@@ -144,6 +169,7 @@ export default function AssetDetailChart({
       .catch(() => {
         if (!active) return;
         setCandles(fallback);
+        setIsFallbackData(true);
         lastCandleRef.current = fallback[fallback.length - 1] ?? null;
         setHoveredCandle(fallback[fallback.length - 1] ?? null);
         onCandlesLoaded?.(fallback);
@@ -209,9 +235,35 @@ export default function AssetDetailChart({
       },
       timeScale: {
         borderVisible: false,
-        timeVisible: isIntraday,
+        timeVisible: false,
         secondsVisible: false,
-        rightOffset: 6,
+        rightOffset: 4,
+        minBarSpacing: 3,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) => {
+          const s = String(time);
+          if (period === "year") {
+            return s.slice(0, 4);
+          }
+          if (period === "month") {
+            return tickMarkType === TickMarkType.Year
+              ? s.slice(0, 4)
+              : s.slice(2, 7);
+          }
+          return tickMarkType === TickMarkType.Year
+            ? s.slice(0, 4)
+            : s.slice(5, 10);
+        },
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: true,
       },
       localization: {
         priceFormatter: (p: number) =>
@@ -299,8 +351,8 @@ export default function AssetDetailChart({
       }
     }
 
-    // Holding cost basis dashed line (only on daily+ non-hfq)
-    if (!isIntraday && holding.avgCost > 0 && fqMode !== "hfq") {
+    // Holding cost basis dashed line (only when same price scale)
+    if (holding.avgCost > 0 && fqMode !== "hfq") {
       mainSeries.createPriceLine({
         price: holding.avgCost,
         color: "#38BDF8",
@@ -311,7 +363,7 @@ export default function AssetDetailChart({
       });
     }
 
-    // IQ Support & Resistance lines when overlays enabled
+    // Support & Resistance lines when overlays enabled
     if (showTrendOverlays && candles.length > 10) {
       const recent = candles.slice(-60);
       const minVal = Math.min(...recent.map((c) => c.low));
@@ -337,10 +389,10 @@ export default function AssetDetailChart({
       });
     }
 
-    // Trade markers on daily/weekly/monthly candles
-    if (!isIntraday) {
+    // Trade markers on daily/weekly/monthly candles (avoid crowding on annual bars)
+    if (period !== "year") {
       const validDates = new Set(candles.map((c) => String(c.time)));
-      const markers: SeriesMarker<Time>[] = [];
+      const markerByKey = new Map<string, SeriesMarker<Time>>();
       for (const tx of holding.transactions) {
         let targetDate = tx.date;
         if (!validDates.has(targetDate)) {
@@ -348,8 +400,9 @@ export default function AssetDetailChart({
           if (!nearest) continue;
           targetDate = String(nearest.time);
         }
+        const key = `${targetDate}|${tx.type}`;
         if (tx.type === "BUY" || tx.type === "DEPOSIT") {
-          markers.push({
+          markerByKey.set(key, {
             time: targetDate as Time,
             position: "belowBar",
             color: "#38BDF8",
@@ -357,7 +410,7 @@ export default function AssetDetailChart({
             text: `买${tx.quantity}`,
           });
         } else if (tx.type === "SELL") {
-          markers.push({
+          markerByKey.set(key, {
             time: targetDate as Time,
             position: "aboveBar",
             color: "#F59E0B",
@@ -365,7 +418,7 @@ export default function AssetDetailChart({
             text: `卖${tx.quantity}`,
           });
         } else if (tx.type === "DIVIDEND") {
-          markers.push({
+          markerByKey.set(key, {
             time: targetDate as Time,
             position: "aboveBar",
             color: "#A78BFA",
@@ -374,7 +427,9 @@ export default function AssetDetailChart({
           });
         }
       }
-      markers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+      const markers = Array.from(markerByKey.values()).sort((a, b) =>
+        String(a.time).localeCompare(String(b.time))
+      );
       if (markers.length > 0) {
         mainSeries.setMarkers(markers);
       }
@@ -389,7 +444,23 @@ export default function AssetDetailChart({
       if (match) setHoveredCandle(match);
     });
 
-    chart.timeScale().fitContent();
+    // Smart initial viewport: avoid ultra-thin slivers on 260 daily bars or giant blocks on 8 yearly bars
+    if (candles.length <= 24) {
+      const width = el.clientWidth || 360;
+      const barSpacing = Math.min(
+        22,
+        Math.max(10, Math.floor((width * 0.72) / Math.max(candles.length, 6)))
+      );
+      chart.timeScale().applyOptions({ barSpacing, rightOffset: 4 });
+      chart.timeScale().scrollToRealTime();
+    } else if (candles.length > 85) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: candles.length - 70,
+        to: candles.length + 3,
+      });
+    } else {
+      chart.timeScale().fitContent();
+    }
 
     const observer = new ResizeObserver(() => {
       if (containerRef.current) {
@@ -409,7 +480,7 @@ export default function AssetDetailChart({
     };
   }, [
     candles,
-    isIntraday,
+    period,
     holding.avgCost,
     holding.category,
     holding.transactions,
@@ -459,107 +530,143 @@ export default function AssetDetailChart({
 
   const active = hoveredCandle ?? candles[candles.length - 1] ?? null;
   const sym = CURRENCY_SYMBOL[holding.currency];
+  const candleChangePct =
+    active && active.open > 0
+      ? ((active.close - active.open) / active.open) * 100
+      : 0;
 
   return (
-    <div className="relative">
-      {/* Top-left floating Trend IQ settings icon (exact screenshot style) */}
-      <div className="absolute top-2.5 left-2 z-20 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((v) => !v)}
-          title="图表指标与样式"
-          className="w-8 h-8 rounded-full bg-[#16161B]/90 hover:bg-[#22222A] border border-white/10 flex items-center justify-center text-zinc-300 transition"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-        </button>
+    <div className="space-y-1.5">
+      {/* Compact OHLC Bar visible on BOTH Mobile and Desktop */}
+      <div className="flex items-center justify-between gap-2 min-h-[28px]">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="图表指标与样式"
+            className="w-7 h-7 rounded-full bg-[#16161B] hover:bg-[#22222A] border border-white/10 flex items-center justify-center text-zinc-300 shrink-0 transition"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
 
-        {active && (
-          <div className="hidden sm:flex items-center gap-2.5 text-[11px] text-zinc-400 bg-black/75 px-2.5 py-1 rounded-full border border-white/5 tabular-nums">
-            <span className="font-mono text-zinc-500">
-              {formatTimeLabel(active.time)}
+          {active && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] text-zinc-400 tabular-nums">
+              <span className="font-mono text-zinc-500">
+                {formatTimeLabel(active.time, period)}
+              </span>
+              <span>
+                开{" "}
+                <span className="text-zinc-200">
+                  {sym}
+                  {active.open.toFixed(active.open < 10 ? 3 : 2)}
+                </span>
+              </span>
+              <span>
+                高{" "}
+                <span className="text-zinc-200">
+                  {sym}
+                  {active.high.toFixed(active.high < 10 ? 3 : 2)}
+                </span>
+              </span>
+              <span>
+                低{" "}
+                <span className="text-zinc-200">
+                  {sym}
+                  {active.low.toFixed(active.low < 10 ? 3 : 2)}
+                </span>
+              </span>
+              <span>
+                收{" "}
+                <span className="text-white font-semibold">
+                  {sym}
+                  {active.close.toFixed(active.close < 10 ? 3 : 2)}
+                </span>
+              </span>
+              <span
+                className={getTrendColorClass(candleChangePct, colorMode)}
+              >
+                {candleChangePct >= 0 ? "+" : ""}
+                {candleChangePct.toFixed(2)}%
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 flex items-center gap-1.5">
+          {loading ? (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-400 border border-white/10">
+              同步K线...
             </span>
-            <span>
-              开 <span className="text-zinc-200">{sym}{active.open.toFixed(active.open < 10 ? 3 : 2)}</span>
+          ) : isFallbackData && supportsMarketKlines ? (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              缓存序列
             </span>
-            <span>
-              高 <span className="text-zinc-200">{sym}{active.high.toFixed(active.high < 10 ? 3 : 2)}</span>
-            </span>
-            <span>
-              低 <span className="text-zinc-200">{sym}{active.low.toFixed(active.low < 10 ? 3 : 2)}</span>
-            </span>
-            <span>
-              收 <span className="text-white font-semibold">{sym}{active.close.toFixed(active.close < 10 ? 3 : 2)}</span>
-            </span>
-          </div>
-        )}
+          ) : null}
+        </div>
       </div>
 
-      {/* Floating chart options popover */}
-      {menuOpen && (
-        <div className="absolute top-12 left-2 z-30 w-52 rounded-xl bg-[#141418] border border-white/15 p-3 shadow-2xl space-y-2.5 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-zinc-400">图表类型</span>
-            <div className="inline-flex rounded-lg bg-black p-0.5 border border-white/10">
-              <button
-                type="button"
-                onClick={() => onChangeChartStyle("CANDLE")}
-                className={`px-2 py-0.5 rounded-md ${
-                  chartStyle === "CANDLE"
-                    ? "bg-white text-black font-semibold"
-                    : "text-zinc-400"
-                }`}
-              >
-                蜡烛图
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeChartStyle("LINE")}
-                className={`px-2 py-0.5 rounded-md ${
-                  chartStyle === "LINE"
-                    ? "bg-white text-black font-semibold"
-                    : "text-zinc-400"
-                }`}
-              >
-                折线
-              </button>
+      <div className="relative">
+        {/* Floating chart options popover */}
+        {menuOpen && (
+          <div className="absolute top-1 left-0 z-30 w-52 rounded-xl bg-[#141418] border border-white/15 p-3 shadow-2xl space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-zinc-400">图表类型</span>
+              <div className="inline-flex rounded-lg bg-black p-0.5 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => onChangeChartStyle("CANDLE")}
+                  className={`px-2 py-0.5 rounded-md ${
+                    chartStyle === "CANDLE"
+                      ? "bg-white text-black font-semibold"
+                      : "text-zinc-400"
+                  }`}
+                >
+                  蜡烛图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeChartStyle("LINE")}
+                  className={`px-2 py-0.5 rounded-md ${
+                    chartStyle === "LINE"
+                      ? "bg-white text-black font-semibold"
+                      : "text-zinc-400"
+                  }`}
+                >
+                  折线
+                </button>
+              </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onToggleMA}
-            className="w-full flex items-center justify-between py-1 text-zinc-200"
-          >
-            <span>MA5 / 10 / 20 均线</span>
-            <span className={showMA ? "text-emerald-400" : "text-zinc-500"}>
-              {showMA ? "开启" : "关闭"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleOverlays}
-            className="w-full flex items-center justify-between py-1 text-zinc-200"
-          >
-            <span>支撑 / 阻力区</span>
-            <span
-              className={
-                showTrendOverlays ? "text-emerald-400" : "text-zinc-500"
-              }
+            <button
+              type="button"
+              onClick={onToggleMA}
+              className="w-full flex items-center justify-between py-1 text-zinc-200"
             >
-              {showTrendOverlays ? "开启" : "关闭"}
-            </span>
-          </button>
-        </div>
-      )}
+              <span>MA5 / 10 / 20 均线</span>
+              <span className={showMA ? "text-emerald-400" : "text-zinc-500"}>
+                {showMA ? "开启" : "关闭"}
+              </span>
+            </button>
 
-      {loading && (
-        <div className="absolute top-3 right-16 z-20 text-[10px] px-2 py-0.5 rounded-full bg-zinc-900/90 text-zinc-400 border border-white/10">
-          同步K线...
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={onToggleOverlays}
+              className="w-full flex items-center justify-between py-1 text-zinc-200"
+            >
+              <span>支撑 / 阻力区</span>
+              <span
+                className={
+                  showTrendOverlays ? "text-emerald-400" : "text-zinc-500"
+                }
+              >
+                {showTrendOverlays ? "开启" : "关闭"}
+              </span>
+            </button>
+          </div>
+        )}
 
-      <div ref={containerRef} className="w-full h-[320px] bg-black" />
+        <div ref={containerRef} className="w-full h-[300px] sm:h-[330px] bg-black" />
+      </div>
     </div>
   );
 }

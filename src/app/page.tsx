@@ -31,6 +31,10 @@ import { isNativeApp } from "@/lib/httpClient";
 import { requestLiveQuotes } from "@/lib/quotesService";
 import { requestKlines } from "@/lib/klinesService";
 import { requestJianguoyunSync } from "@/lib/jianguoyunService";
+import {
+  buildRealPortfolioHistory,
+  RealHistoryBuildResult,
+} from "@/lib/benchmarkService";
 import RollingNumber from "@/components/RollingNumber";
 import PortfolioTrendChart from "@/components/charts/PortfolioTrendChart";
 import AllocationDonut from "@/components/charts/AllocationDonut";
@@ -92,6 +96,9 @@ export default function TerminalDashboardPage() {
   const [lastQuoteSync, setLastQuoteSync] = useState<string | null>(null);
   const [autoRefreshSec, setAutoRefreshSec] = useState<number>(2);
   const [wsLive, setWsLive] = useState(false);
+  const [realHistoryResult, setRealHistoryResult] =
+    useState<RealHistoryBuildResult | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudVersion, setCloudVersion] = useState(0);
@@ -636,8 +643,36 @@ export default function TerminalDashboardPage() {
     [state.holdings, state.baseCurrency, state.fxRates]
   );
 
+  useEffect(() => {
+    if (!hydrated) return;
+    let active = true;
+    setHistoryLoading(true);
+    const snapState = latestStateRef.current;
+    void buildRealPortfolioHistory(
+      snapState.holdings,
+      snapState.fxRates,
+      snapState.history
+    )
+      .then((res) => {
+        if (active) setRealHistoryResult(res);
+      })
+      .catch(() => {
+        // Keep existing fallback history if network unavailable
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hydrated, structuralSyncKey]);
+
   const syncedHistory = useMemo(() => {
-    if (state.history.length === 0) return state.history;
+    const baseHistory =
+      realHistoryResult && realHistoryResult.snapshots.length >= 2
+        ? realHistoryResult.snapshots
+        : state.history;
+    if (baseHistory.length === 0) return baseHistory;
     const summaryCNY = computePortfolioSummary(
       state.holdings,
       "CNY",
@@ -645,14 +680,36 @@ export default function TerminalDashboardPage() {
     );
     const todayTotalCNY = summaryCNY.totalMarketValue;
     const yesterdayTotalCNY = todayTotalCNY - summaryCNY.dayPnl;
-    const len = state.history.length;
+    const len = baseHistory.length;
+
+    if (realHistoryResult?.isLiveBacked) {
+      return baseHistory.map((snap, idx) => {
+        if (idx === len - 1) {
+          const prevSnap = len >= 2 ? baseHistory[len - 2] : snap;
+          const baseNet = prevSnap.netWorthCNY;
+          const liveRatio =
+            baseNet > 0 && idx > 0 ? todayTotalCNY / baseNet : 1;
+          const updatedTwr =
+            idx > 0 && baseNet > 0 && liveRatio > 0 && liveRatio < 2
+              ? Number((prevSnap.twrIndex * liveRatio).toFixed(4))
+              : snap.twrIndex;
+          return {
+            ...snap,
+            netWorthCNY: Math.round(todayTotalCNY),
+            twrIndex: updatedTwr,
+          };
+        }
+        return snap;
+      });
+    }
+
     const prevAnchor =
       len >= 2
-        ? state.history[len - 2].netWorthCNY
-        : state.history[len - 1].netWorthCNY;
+        ? baseHistory[len - 2].netWorthCNY
+        : baseHistory[len - 1].netWorthCNY;
     const ratio = prevAnchor > 0 ? yesterdayTotalCNY / prevAnchor : 1;
 
-    return state.history.map((snap, idx) => {
+    return baseHistory.map((snap, idx) => {
       if (idx === len - 1) {
         return {
           ...snap,
@@ -670,7 +727,7 @@ export default function TerminalDashboardPage() {
         netWorthCNY: Math.round(snap.netWorthCNY * ratio),
       };
     });
-  }, [state.history, state.holdings, state.fxRates]);
+  }, [realHistoryResult, state.history, state.holdings, state.fxRates]);
 
   const selectedHoldingItem: ComputedHolding | null = useMemo(() => {
     if (!selectedHoldingId) return null;
@@ -1409,14 +1466,25 @@ export default function TerminalDashboardPage() {
               />
             </div>
 
-            <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-5 space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">
-                    TWR 净值走势 vs 市场基准
-                  </h3>
-                  <p className="text-[11px] text-zinc-500">
-                    蓝色：我的组合 · 橙：沪深300 · 紫：标普500 · 红：恒生指数
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-zinc-100">
+                      TWR 净值走势 vs 市场基准
+                    </h3>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-zinc-400">
+                      {historyLoading
+                        ? "同步实盘历史..."
+                        : realHistoryResult?.isLiveBacked
+                        ? realHistoryResult.mode === "TWR_LEDGER"
+                          ? "实盘流水 TWR"
+                          : "持仓实盘回测"
+                        : "本地估算"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    蓝：我的组合 · 橙：沪深300 · 紫：标普500 · 红：恒生指数
                   </p>
                 </div>
                 <div className="inline-flex items-center gap-1 bg-black p-1 rounded-full border border-white/10">

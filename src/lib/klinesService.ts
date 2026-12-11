@@ -13,48 +13,47 @@ export interface CandlePoint {
   volume: number;
 }
 
-function fqtFromMode(fq: AdjustMode): string {
-  if (fq === "none") return "0";
-  if (fq === "hfq") return "2";
-  return "1";
-}
+const klinesCache = new Map<
+  string,
+  { candles: CandlePoint[]; expiresAt: number }
+>();
 
-function kltFromPeriod(period: KlinePeriod): string {
-  if (period === "week") return "102";
-  if (period === "month" || period === "year") return "103";
-  return "101";
-}
-
-function getEastmoneySecids(symbol: string, category: AssetCategory): string[] {
-  const clean = symbol.trim().toUpperCase();
-  if (!clean) return [];
-
-  if (category === "A_SHARE") {
-    if (clean.endsWith(".SH")) return [`1.${clean.slice(0, -3)}`];
-    if (clean.endsWith(".SZ")) return [`0.${clean.slice(0, -3)}`];
-    if (clean.endsWith(".BJ")) return [`0.${clean.slice(0, -3)}`];
-    if (/^(6|5)\d{5}$/.test(clean)) return [`1.${clean}`];
-    if (/^(0|1|2|3|4|8|9)\d{5}$/.test(clean)) return [`0.${clean}`];
-    return [];
+function sanitizeCandles(raw: CandlePoint[]): CandlePoint[] {
+  const byTime = new Map<string, CandlePoint>();
+  for (const c of raw) {
+    if (
+      !c.time ||
+      !Number.isFinite(c.open) ||
+      !Number.isFinite(c.close) ||
+      !Number.isFinite(c.high) ||
+      !Number.isFinite(c.low) ||
+      c.open <= 0 ||
+      c.close <= 0 ||
+      c.high <= 0 ||
+      c.low <= 0
+    ) {
+      continue;
+    }
+    const fixedHigh = Math.max(c.open, c.close, c.high, c.low);
+    const fixedLow = Math.min(c.open, c.close, c.high, c.low);
+    byTime.set(c.time, {
+      time: c.time,
+      open: c.open,
+      high: fixedHigh,
+      low: fixedLow,
+      close: c.close,
+      volume: Number.isFinite(c.volume) && c.volume >= 0 ? c.volume : 0,
+    });
   }
-
-  if (category === "HK_STOCK") {
-    const base = clean.replace(/\.HK$/i, "").replace(/\D/g, "");
-    return base ? [`116.${base.padStart(5, "0")}`] : [];
-  }
-
-  if (category === "US_STOCK") {
-    const base = clean.replace(/\.US$/i, "").replace(/\.(OQ|N|A)$/i, "");
-    if (!base) return [];
-    return [`105.${base}`, `106.${base}`, `107.${base}`];
-  }
-
-  return [];
+  return Array.from(byTime.values()).sort((a, b) =>
+    a.time.localeCompare(b.time)
+  );
 }
 
 function aggregateByYear(monthly: CandlePoint[]): CandlePoint[] {
+  const clean = sanitizeCandles(monthly);
   const groups = new Map<string, CandlePoint[]>();
-  for (const c of monthly) {
+  for (const c of clean) {
     const yr = String(c.time).slice(0, 4);
     const list = groups.get(yr) ?? [];
     list.push(c);
@@ -74,25 +73,176 @@ function aggregateByYear(monthly: CandlePoint[]): CandlePoint[] {
       volume: list.reduce((acc, c) => acc + c.volume, 0),
     });
   }
-  return out;
+  return sanitizeCandles(out);
+}
+
+function getTencentKlineCodes(
+  symbol: string,
+  category: AssetCategory
+): string[] {
+  const clean = symbol.trim().toUpperCase();
+  if (!clean) return [];
+
+  // Explicit index codes (for benchmark comparison)
+  if (clean === "000300.SH" || clean === "SH000300") return ["sh000300"];
+  if (clean === "HSI" || clean === "HKHSI") return ["hkHSI"];
+  if (clean === "SPX" || clean === "US.INX" || clean === ".INX")
+    return ["us.INX"];
+
+  if (category === "A_SHARE") {
+    if (clean.endsWith(".SH")) return [`sh${clean.slice(0, -3)}`];
+    if (clean.endsWith(".SZ")) return [`sz${clean.slice(0, -3)}`];
+    if (clean.endsWith(".BJ")) return [`bj${clean.slice(0, -3)}`];
+    if (/^(6|5)\d{5}$/.test(clean)) return [`sh${clean}`];
+    if (/^(0|1|2|3)\d{5}$/.test(clean)) return [`sz${clean}`];
+    if (/^(4|8|9)\d{5}$/.test(clean)) return [`bj${clean}`];
+    return [];
+  }
+
+  if (category === "HK_STOCK") {
+    const base = clean.replace(/\.HK$/i, "").replace(/\D/g, "");
+    return base ? [`hk${base.padStart(5, "0")}`] : [];
+  }
+
+  if (category === "US_STOCK") {
+    const base = clean.replace(/\.US$/i, "").replace(/\.(OQ|N|AM|A)$/i, "");
+    if (!base) return [];
+    // Tencent US kline endpoint works reliably with exchange suffix (.OQ NASDAQ, .N NYSE, .AM AMEX)
+    return [`us${base}.OQ`, `us${base}.N`, `us${base}.AM`, `us${base}`];
+  }
+
+  return [];
+}
+
+async function fetchTencentKlinesByCode(
+  code: string,
+  period: KlinePeriod,
+  fq: AdjustMode,
+  limitOverride?: number
+): Promise<CandlePoint[]> {
+  const tencentPeriod = period === "year" ? "month" : period;
+  const limit =
+    limitOverride ??
+    (period === "year" ? 240 : period === "day" ? 260 : 180);
+  const fqParam = fq === "none" ? "" : fq;
+  const url = `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${encodeURIComponent(
+    `${code},${tencentPeriod},,,${limit},${fqParam}`
+  )}`;
+
+  try {
+    const res = await universalRequest(url, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      timeoutMs: 6000,
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      data?: Record<string, Record<string, unknown>>;
+    };
+    const entry = json?.data?.[code];
+    if (!entry) return [];
+
+    // Tencent returns qfqday / hfqday / day (or fallback to unprefixed for HK/US)
+    const candidateKeys =
+      fq === "none"
+        ? [tencentPeriod]
+        : [`${fq}${tencentPeriod}`, tencentPeriod];
+
+    let rows: unknown[] | null = null;
+    for (const k of candidateKeys) {
+      const val = entry[k];
+      if (Array.isArray(val) && val.length > 0) {
+        rows = val;
+        break;
+      }
+    }
+    if (!rows) return [];
+
+    const parsed: CandlePoint[] = [];
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length < 5) continue;
+      const time = String(row[0] ?? "").trim();
+      const open = Number(row[1]);
+      const close = Number(row[2]);
+      const high = Number(row[3]);
+      const low = Number(row[4]);
+      const volume = Number(row[5] ?? 0);
+      parsed.push({ time, open, high, low, close, volume });
+    }
+
+    const clean = sanitizeCandles(parsed);
+    if (period === "year") {
+      return aggregateByYear(clean);
+    }
+    return clean;
+  } catch {
+    return [];
+  }
+}
+
+function fqtFromMode(fq: AdjustMode): string {
+  if (fq === "none") return "0";
+  if (fq === "hfq") return "2";
+  return "1";
+}
+
+function kltFromPeriod(period: KlinePeriod): string {
+  if (period === "week") return "102";
+  if (period === "month" || period === "year") return "103";
+  return "101";
+}
+
+function getEastmoneySecids(symbol: string, category: AssetCategory): string[] {
+  const clean = symbol.trim().toUpperCase();
+  if (!clean) return [];
+
+  if (clean === "000300.SH" || clean === "SH000300") return ["1.000300"];
+  if (clean === "HSI" || clean === "HKHSI") return ["100.HSI"];
+  if (clean === "SPX" || clean === "US.INX" || clean === ".INX")
+    return ["100.SPX"];
+
+  if (category === "A_SHARE") {
+    if (clean.endsWith(".SH")) return [`1.${clean.slice(0, -3)}`];
+    if (clean.endsWith(".SZ")) return [`0.${clean.slice(0, -3)}`];
+    if (clean.endsWith(".BJ")) return [`0.${clean.slice(0, -3)}`];
+    if (/^(6|5)\d{5}$/.test(clean)) return [`1.${clean}`];
+    if (/^(0|1|2|3|4|8|9)\d{5}$/.test(clean)) return [`0.${clean}`];
+    return [];
+  }
+
+  if (category === "HK_STOCK") {
+    const base = clean.replace(/\.HK$/i, "").replace(/\D/g, "");
+    return base ? [`116.${base.padStart(5, "0")}`] : [];
+  }
+
+  if (category === "US_STOCK") {
+    const base = clean.replace(/\.US$/i, "").replace(/\.(OQ|N|AM|A)$/i, "");
+    if (!base) return [];
+    return [`105.${base}`, `106.${base}`, `107.${base}`];
+  }
+
+  return [];
 }
 
 async function fetchEastmoneyKlines(
   secid: string,
   period: KlinePeriod,
-  fq: AdjustMode
+  fq: AdjustMode,
+  limitOverride?: number
 ): Promise<CandlePoint[]> {
   const klt = kltFromPeriod(period);
   const fqt = fqtFromMode(fq);
-  const limit = period === "year" ? 300 : 180;
+  const limit = limitOverride ?? (period === "year" ? 240 : period === "day" ? 260 : 180);
   const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(
     secid
   )}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56&klt=${klt}&fqt=${fqt}&end=20500101&lmt=${limit}`;
 
   try {
     const res = await universalRequest(url, {
-      headers: { "User-Agent": "Mozilla/5.0" },
-      timeoutMs: 5000,
+      headers: {
+        "User-Agent": "Mozilla/5.0",
+        Referer: "https://quote.eastmoney.com/",
+      },
+      timeoutMs: 4500,
     });
     if (!res.ok) return [];
     const json = (await res.json()) as { data?: { klines?: string[] } };
@@ -102,34 +252,21 @@ async function fetchEastmoneyKlines(
     const candles: CandlePoint[] = [];
     for (const line of lines) {
       const [rawTime, o, c, h, l, v] = line.split(",");
-      const open = Number(o);
-      const close = Number(c);
-      const high = Number(h);
-      const low = Number(l);
-      const volume = Number(v ?? 0);
-      if (
-        !rawTime ||
-        !Number.isFinite(open) ||
-        !Number.isFinite(close) ||
-        !Number.isFinite(high) ||
-        !Number.isFinite(low)
-      ) {
-        continue;
-      }
       candles.push({
         time: rawTime,
-        open,
-        high,
-        low,
-        close,
-        volume: Number.isFinite(volume) ? volume : 0,
+        open: Number(o),
+        high: Number(h),
+        low: Number(l),
+        close: Number(c),
+        volume: Number(v ?? 0),
       });
     }
 
+    const clean = sanitizeCandles(candles);
     if (period === "year") {
-      return aggregateByYear(candles);
+      return aggregateByYear(clean);
     }
-    return candles;
+    return clean;
   } catch {
     return [];
   }
@@ -137,7 +274,8 @@ async function fetchEastmoneyKlines(
 
 async function fetchCryptoKlines(
   symbol: string,
-  period: KlinePeriod
+  period: KlinePeriod,
+  limitOverride?: number
 ): Promise<CandlePoint[]> {
   const base = symbol
     .trim()
@@ -154,41 +292,39 @@ async function fetchCryptoKlines(
     month: "30d",
     year: "30d",
   };
-  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${base}_USDT&interval=${intervalMap[period]}&limit=180`;
+  const limit = limitOverride ?? (period === "day" ? 365 : 180);
+  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${base}_USDT&interval=${intervalMap[period]}&limit=${limit}`;
 
   try {
     const res = await universalRequest(url, {
       headers: { "User-Agent": "Mozilla/5.0" },
-      timeoutMs: 5000,
+      timeoutMs: 5500,
     });
     if (!res.ok) return [];
     const rows = (await res.json()) as string[][];
     if (!Array.isArray(rows)) return [];
 
-    const seen = new Set<string>();
     const candles: CandlePoint[] = [];
     for (const r of rows) {
       if (!Array.isArray(r) || r.length < 6) continue;
       const tsSec = Number(r[0]);
       if (!Number.isFinite(tsSec)) continue;
       const time = new Date(tsSec * 1000).toISOString().slice(0, 10);
-      if (seen.has(time)) continue;
-      seen.add(time);
-
-      const close = Number(r[2]);
-      const high = Number(r[3]);
-      const low = Number(r[4]);
-      const open = Number(r[5]);
-      const volume = Number(r[6] ?? 0);
-      if (!Number.isFinite(open) || !Number.isFinite(close)) continue;
-
-      candles.push({ time, open, high, low, close, volume });
+      candles.push({
+        time,
+        close: Number(r[2]),
+        high: Number(r[3]),
+        low: Number(r[4]),
+        open: Number(r[5]),
+        volume: Number(r[6] ?? 0),
+      });
     }
-    candles.sort((a, b) => a.time.localeCompare(b.time));
+
+    const clean = sanitizeCandles(candles);
     if (period === "year") {
-      return aggregateByYear(candles);
+      return aggregateByYear(clean);
     }
-    return candles;
+    return clean;
   } catch {
     return [];
   }
@@ -200,6 +336,12 @@ export async function fetchKlinesDirectly(
   period: KlinePeriod,
   fq: AdjustMode
 ): Promise<CandlePoint[]> {
+  const cacheKey = `${symbol.trim().toUpperCase()}|${category}|${period}|${fq}`;
+  const cached = klinesCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.candles;
+  }
+
   let candles: CandlePoint[] = [];
 
   if (
@@ -207,13 +349,48 @@ export async function fetchKlinesDirectly(
     category === "US_STOCK" ||
     category === "HK_STOCK"
   ) {
-    const secids = getEastmoneySecids(symbol, category);
-    for (const secid of secids) {
-      candles = await fetchEastmoneyKlines(secid, period, fq);
-      if (candles.length > 0) break;
+    // 1. Primary: Tencent Finance (works across A/HK/US and never drops keep-alive sockets)
+    const tencentCodes = getTencentKlineCodes(symbol, category);
+    let bestTencent: CandlePoint[] = [];
+    for (const code of tencentCodes) {
+      const pts = await fetchTencentKlinesByCode(code, period, fq);
+      if (pts.length > bestTencent.length) {
+        bestTencent = pts;
+      }
+      if (pts.length >= 8) break;
+    }
+
+    // If QFQ stripped all historical years on long-horizon year charts, fallback to unadjusted
+    if (bestTencent.length < 3 && fq === "qfq" && period === "year") {
+      for (const code of tencentCodes) {
+        const pts = await fetchTencentKlinesByCode(code, period, "none");
+        if (pts.length > bestTencent.length) {
+          bestTencent = pts;
+        }
+        if (pts.length >= 5) break;
+      }
+    }
+
+    candles = bestTencent;
+
+    // 2. Fallback: Eastmoney if Tencent returned sparse data
+    if (candles.length < 3) {
+      const secids = getEastmoneySecids(symbol, category);
+      for (const secid of secids) {
+        const em = await fetchEastmoneyKlines(secid, period, fq);
+        if (em.length > candles.length) {
+          candles = em;
+        }
+        if (candles.length >= 5) break;
+      }
     }
   } else if (category === "CRYPTO") {
     candles = await fetchCryptoKlines(symbol, period);
+  }
+
+  if (candles.length > 0) {
+    const ttl = period === "day" ? 60_000 : 300_000;
+    klinesCache.set(cacheKey, { candles, expiresAt: Date.now() + ttl });
   }
 
   return candles;
