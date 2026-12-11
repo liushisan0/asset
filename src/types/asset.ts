@@ -79,6 +79,27 @@ export interface PortfolioSnapshot {
   hsiIndex: number;
 }
 
+export type DcaFrequency = "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
+
+export type DcaStrategy = "MA_DEVIATION" | "DRAWDOWN_BOOST" | "FIXED";
+
+export interface DcaPlan {
+  id: string;
+  assetId: string;
+  frequency: DcaFrequency;
+  dayOfWeek?: number; // 0 (Sun) - 6 (Sat)
+  dayOfMonth?: number; // 1 - 28
+  baseAmount: number; // In asset's currency
+  strategy: DcaStrategy;
+  takeProfitPct?: number; // Optional target return alert %
+  enabled: boolean;
+  nextRunDate: string; // YYYY-MM-DD
+  lastExecutedDate?: string;
+  executedCount: number;
+  totalInvested: number;
+  createdAt: string;
+}
+
 export interface PortfolioState {
   baseCurrency: Currency;
   colorMode: ColorSchemeMode;
@@ -87,4 +108,5 @@ export interface PortfolioState {
   accounts: Account[];
   holdings: AssetHolding[];
   history: PortfolioSnapshot[];
+  dcaPlans?: DcaPlan[];
 }

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   AssetHolding,
+  DcaPlan,
   PortfolioState,
   TimeRange,
   TxType,
@@ -53,6 +54,11 @@ import AccountModal, {
   JianguoyunConfig,
 } from "@/components/AccountModal";
 import TradeTimelineView from "@/components/TradeTimelineView";
+import {
+  SmartDcaEvaluation,
+  advanceNextRunDate,
+  getTodayDateStr,
+} from "@/lib/smartDca";
 
 const STORAGE_KEY = "trendiq_wealth_portfolio_v3";
 const JIANGUOYUN_STORAGE_KEY = "asset_jianguoyun_cfg_v1";
@@ -1037,6 +1043,81 @@ export default function TerminalDashboardPage() {
     }));
   };
 
+  const dcaPlans = useMemo(() => state.dcaPlans ?? [], [state.dcaPlans]);
+
+  const handleSaveDcaPlan = (plan: DcaPlan) => {
+    setState((prev) => {
+      const existing = prev.dcaPlans ?? [];
+      const exists = existing.some((p) => p.id === plan.id);
+      const nextPlans = exists
+        ? existing.map((p) => (p.id === plan.id ? plan : p))
+        : [plan, ...existing];
+      return { ...prev, dcaPlans: nextPlans };
+    });
+  };
+
+  const handleToggleDcaPlan = (planId: string) => {
+    setState((prev) => ({
+      ...prev,
+      dcaPlans: (prev.dcaPlans ?? []).map((p) =>
+        p.id === planId ? { ...p, enabled: !p.enabled } : p
+      ),
+    }));
+  };
+
+  const handleDeleteDcaPlan = (planId: string) => {
+    setState((prev) => ({
+      ...prev,
+      dcaPlans: (prev.dcaPlans ?? []).filter((p) => p.id !== planId),
+    }));
+  };
+
+  const handleExecuteDcaPlan = (
+    plan: DcaPlan,
+    evaluation: SmartDcaEvaluation
+  ) => {
+    const holding = state.holdings.find((h) => h.id === plan.assetId);
+    if (!holding || evaluation.suggestedQuantity <= 0) return;
+
+    const today = getTodayDateStr();
+    const execPrice =
+      holding.currentPrice > 0 ? holding.currentPrice : holding.avgCost;
+    const multLabel = `${evaluation.multiplier.toFixed(2).replace(/\.00$/, "")}×`;
+
+    handleAddTransaction(holding.id, {
+      type: "BUY",
+      date: today,
+      quantity: evaluation.suggestedQuantity,
+      price: execPrice,
+      fee: 0,
+      note: `智能定投 · ${multLabel}`,
+    });
+
+    const nextDate = advanceNextRunDate(
+      plan.frequency,
+      today,
+      plan.dayOfWeek,
+      plan.dayOfMonth
+    );
+
+    setState((prev) => ({
+      ...prev,
+      dcaPlans: (prev.dcaPlans ?? []).map((p) =>
+        p.id === plan.id
+          ? {
+              ...p,
+              lastExecutedDate: today,
+              nextRunDate: nextDate,
+              executedCount: p.executedCount + 1,
+              totalInvested: Number(
+                (p.totalInvested + evaluation.suggestedAmount).toFixed(2)
+              ),
+            }
+          : p
+      ),
+    }));
+  };
+
   const handleExportBackup = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], {
       type: "application/json",
@@ -1670,6 +1751,15 @@ export default function TerminalDashboardPage() {
         onDeleteTransaction={handleDeleteTransaction}
         onUpdatePrice={handleUpdatePrice}
         onDeleteHolding={handleDeleteHolding}
+        dcaPlan={
+          selectedHoldingItem
+            ? dcaPlans.find((p) => p.assetId === selectedHoldingItem.holding.id) ?? null
+            : null
+        }
+        onSaveDcaPlan={handleSaveDcaPlan}
+        onToggleDcaPlan={handleToggleDcaPlan}
+        onDeleteDcaPlan={handleDeleteDcaPlan}
+        onExecuteDcaPlan={handleExecuteDcaPlan}
       />
 
       <SyncLedgerModal

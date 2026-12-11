@@ -1,22 +1,37 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  CheckCircle2,
   ChevronLeft,
   Maximize2,
   Minimize2,
   Minus,
+  Pause,
+  Pencil,
+  Play,
   Plus,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
   Account,
   ColorSchemeMode,
   Currency,
+  DcaPlan,
+  DcaStrategy,
   FXRates,
   TxType,
 } from "@/types/asset";
+import {
+  DCA_STRATEGY_META,
+  SmartDcaEvaluation,
+  computeInitialNextRunDate,
+  evaluateSmartDcaPlan,
+  getTodayDateStr,
+  simulateDcaBacktest,
+} from "@/lib/smartDca";
 import {
   CATEGORY_META,
   CURRENCY_SYMBOL,
@@ -59,9 +74,14 @@ interface AssetDetailModalProps {
   onDeleteTransaction: (assetId: string, txId: string) => void;
   onUpdatePrice: (assetId: string, newPrice: number) => void;
   onDeleteHolding: (assetId: string) => void;
+  dcaPlan?: DcaPlan | null;
+  onSaveDcaPlan?: (plan: DcaPlan) => void;
+  onToggleDcaPlan?: (planId: string) => void;
+  onDeleteDcaPlan?: (planId: string) => void;
+  onExecuteDcaPlan?: (plan: DcaPlan, evaluation: SmartDcaEvaluation) => void;
 }
 
-type DetailTab = "TRADE" | "HISTORY";
+type DetailTab = "TRADE" | "DCA" | "HISTORY";
 
 const PERIOD_PILLS: { id: KlinePeriod; label: string }[] = [
   { id: "day", label: "日" },
@@ -91,8 +111,17 @@ export default function AssetDetailModal({
   onDeleteTransaction,
   onUpdatePrice,
   onDeleteHolding,
+  dcaPlan = null,
+  onSaveDcaPlan,
+  onToggleDcaPlan,
+  onDeleteDcaPlan,
+  onExecuteDcaPlan,
 }: AssetDetailModalProps) {
   const [detailTab, setDetailTab] = useState<DetailTab>("TRADE");
+  const [dcaEditing, setDcaEditing] = useState(false);
+  const [dcaStrategy, setDcaStrategy] = useState<DcaStrategy>("MA_DEVIATION");
+  const [dcaAmountInput, setDcaAmountInput] = useState("1000");
+  const [dcaTakeProfitInput, setDcaTakeProfitInput] = useState("");
   const [period, setPeriod] = useState<KlinePeriod>("day");
   const [fqMode, setFqMode] = useState<AdjustMode>("qfq");
   const [chartStyle, setChartStyle] = useState<ChartStyleMode>("CANDLE");
@@ -111,6 +140,36 @@ export default function AssetDetailModal({
   const [txNote, setTxNote] = useState("");
   const [txFeedback, setTxFeedback] = useState<string | null>(null);
   const [manualPrice, setManualPrice] = useState("");
+
+  const currentHolding = item?.holding ?? null;
+  const currentAssetId = currentHolding?.id ?? "";
+  const currentCurrency = currentHolding?.currency ?? "CNY";
+
+  useEffect(() => {
+    setDcaEditing(false);
+    if (dcaPlan) {
+      setDcaStrategy(dcaPlan.strategy);
+      setDcaAmountInput(String(dcaPlan.baseAmount));
+      setDcaTakeProfitInput(
+        dcaPlan.takeProfitPct ? String(dcaPlan.takeProfitPct) : ""
+      );
+    } else {
+      setDcaStrategy("MA_DEVIATION");
+      setDcaAmountInput(currentCurrency === "USD" ? "100" : "1000");
+      setDcaTakeProfitInput("");
+    }
+  }, [currentAssetId, currentCurrency, dcaPlan]);
+
+  const dcaEvaluation = useMemo(() => {
+    if (!currentHolding || !dcaPlan) return null;
+    return evaluateSmartDcaPlan(dcaPlan, currentHolding);
+  }, [currentHolding, dcaPlan]);
+
+  const parsedDcaAmount = Number(dcaAmountInput) || 0;
+  const dcaBacktest = useMemo(() => {
+    if (!currentHolding || parsedDcaAmount <= 0) return null;
+    return simulateDcaBacktest(currentHolding, parsedDcaAmount, dcaStrategy);
+  }, [currentHolding, parsedDcaAmount, dcaStrategy]);
 
   if (!item) return null;
 
@@ -456,16 +515,21 @@ export default function AssetDetailModal({
           onChangeChartStyle={setChartStyle}
         />
 
-        {/* 2-Tab Strip: 加减仓 | 交易记录 */}
-        <div className="border-t border-b border-white/10 mt-2 grid grid-cols-2 text-center">
+        {/* 3-Tab Strip: 加减仓 | 每日定投 | 交易记录 */}
+        <div className="border-t border-b border-white/10 mt-2 grid grid-cols-3 text-center">
           {(
             [
               { id: "TRADE", label: "加减仓" },
               {
+                id: "DCA",
+                label: "每日定投",
+                badge: Boolean(dcaEvaluation?.isDue),
+              },
+              {
                 id: "HISTORY",
                 label: `交易记录 (${holding.transactions.length})`,
               },
-            ] as { id: DetailTab; label: string }[]
+            ] as { id: DetailTab; label: string; badge?: boolean }[]
           ).map((t) => {
             const active = detailTab === t.id;
             return (
@@ -479,7 +543,12 @@ export default function AssetDetailModal({
                     : "text-zinc-500 hover:text-zinc-300"
                 }`}
               >
-                {t.label}
+                <span className="inline-flex items-center gap-1">
+                  {t.label}
+                  {t.badge && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-300" />
+                  )}
+                </span>
                 {active && (
                   <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-10 h-0.5 bg-white rounded-full" />
                 )}
@@ -899,6 +968,307 @@ export default function AssetDetailModal({
                 </div>
               </form>
             </>
+          )}
+
+          {detailTab === "DCA" && (
+            <div className="space-y-3">
+              {dcaPlan && !dcaEditing && dcaEvaluation ? (
+                <div className="rounded-2xl bg-[#0E0E12] border border-white/10 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-300" />
+                        <span className="text-sm font-semibold text-white">
+                          每日智能定投 · {DCA_STRATEGY_META[dcaPlan.strategy].shortLabel}
+                        </span>
+                        {dcaEvaluation.isDue ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 font-medium">
+                            今日待投
+                          </span>
+                        ) : !dcaPlan.enabled ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-400">
+                            已暂停
+                          </span>
+                        ) : (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                            今日已投
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 mt-1">
+                        每个交易日 · 基准 {sym}
+                        {dcaPlan.baseAmount.toLocaleString()} · 下次 {dcaPlan.nextRunDate}
+                      </div>
+                    </div>
+
+                    <span
+                      className={`shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full border tabular-nums ${
+                        dcaEvaluation.signalTone === "BOOST"
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                          : dcaEvaluation.signalTone === "REDUCE"
+                          ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
+                          : dcaEvaluation.signalTone === "TAKE_PROFIT"
+                          ? "bg-amber-500/20 text-amber-300 border-amber-400/40"
+                          : "bg-white/10 text-zinc-300 border-white/15"
+                      }`}
+                    >
+                      {dcaEvaluation.multiplier.toFixed(2).replace(/\.00$/, "")}×
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl bg-[#15151B] border border-white/[0.07] p-3 space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-zinc-400">今日建议定投</span>
+                      <div className="text-right tabular-nums">
+                        <span className="text-base font-bold text-white">
+                          {privacyMode
+                            ? "••••"
+                            : `${sym}${dcaEvaluation.suggestedAmount.toLocaleString()}`}
+                        </span>
+                        <span className="text-[11px] text-zinc-400 ml-1.5">
+                          ≈ {privacyMode ? "••" : `${dcaEvaluation.suggestedQuantity} ${unitLabel}`}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      {dcaEvaluation.reason}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="text-[11px] text-zinc-500 tabular-nums">
+                      累计执行 {dcaPlan.executedCount} 次 · 累计投入{" "}
+                      {privacyMode
+                        ? "••••"
+                        : `${sym}${dcaPlan.totalInvested.toLocaleString()}`}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={dcaEvaluation.suggestedQuantity <= 0}
+                        onClick={() => onExecuteDcaPlan?.(dcaPlan, dcaEvaluation)}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-zinc-200 disabled:opacity-40 transition"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        立即定投一笔
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleDcaPlan?.(dcaPlan.id)}
+                        title={dcaPlan.enabled ? "暂停定投" : "恢复定投"}
+                        className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-zinc-300"
+                      >
+                        {dcaPlan.enabled ? (
+                          <Pause className="w-3.5 h-3.5" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDcaEditing(true)}
+                        title="修改定投参数"
+                        className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-zinc-300"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteDcaPlan?.(dcaPlan.id)}
+                        title="删除定投计划"
+                        className="w-8 h-8 rounded-full bg-white/5 hover:bg-rose-500/20 flex items-center justify-center text-zinc-400 hover:text-rose-300"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!onSaveDcaPlan || parsedDcaAmount <= 0) return;
+                    const tp = Number(dcaTakeProfitInput);
+                    const nextPlan: DcaPlan = {
+                      id: dcaPlan?.id || `dca-${holding.id}-${Date.now()}`,
+                      assetId: holding.id,
+                      frequency: "DAILY",
+                      baseAmount: parsedDcaAmount,
+                      strategy: dcaStrategy,
+                      takeProfitPct:
+                        Number.isFinite(tp) && tp > 0 ? tp : undefined,
+                      enabled: dcaPlan?.enabled ?? true,
+                      nextRunDate:
+                        dcaPlan?.nextRunDate ||
+                        computeInitialNextRunDate("DAILY"),
+                      lastExecutedDate: dcaPlan?.lastExecutedDate,
+                      executedCount: dcaPlan?.executedCount ?? 0,
+                      totalInvested: dcaPlan?.totalInvested ?? 0,
+                      createdAt: dcaPlan?.createdAt || getTodayDateStr(),
+                    };
+                    onSaveDcaPlan(nextPlan);
+                    setDcaEditing(false);
+                  }}
+                  className="rounded-2xl bg-[#0E0E12] border border-white/10 p-4 space-y-3.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-300" />
+                      <span className="text-sm font-semibold text-white">
+                        {dcaPlan ? "调整每日定投参数" : "开启每日智能定投"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-zinc-400">
+                      每个交易日
+                    </span>
+                  </div>
+
+                  {/* Strategy pills */}
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] text-zinc-400">智能策略</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        ["MA_DEVIATION", "DRAWDOWN_BOOST", "FIXED"] as DcaStrategy[]
+                      ).map((st) => {
+                        const active = dcaStrategy === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setDcaStrategy(st)}
+                            className={`py-2 px-2 rounded-xl text-[11px] font-medium border transition ${
+                              active
+                                ? "bg-amber-400/15 border-amber-300/60 text-amber-200 font-semibold"
+                                : "bg-[#15151B] border-white/10 text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            {DCA_STRATEGY_META[st].shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      {DCA_STRATEGY_META[dcaStrategy].desc}
+                    </p>
+                  </div>
+
+                  {/* Daily Amount & Optional Take-Profit */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-zinc-400">
+                        每日基准金额 ({holding.currency})
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-zinc-400">
+                          {sym}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={dcaAmountInput}
+                          onChange={(e) =>
+                            setDcaAmountInput(
+                              e.target.value.replace(/[^0-9.]/g, "")
+                            )
+                          }
+                          placeholder="1000"
+                          className="w-full rounded-xl bg-[#15151B] border border-white/15 pl-7 pr-3 py-2 text-xs sm:text-sm text-white tabular-nums focus:outline-none focus:border-amber-300/60"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-zinc-400">
+                        止盈减投阈值 (可选)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={dcaTakeProfitInput}
+                          onChange={(e) =>
+                            setDcaTakeProfitInput(
+                              e.target.value.replace(/[^0-9.]/g, "")
+                            )
+                          }
+                          placeholder="如 25"
+                          className="w-full rounded-xl bg-[#15151B] border border-white/15 px-3 pr-7 py-2 text-xs sm:text-sm text-white tabular-nums focus:outline-none focus:border-amber-300/60"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-zinc-400">
+                          %
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick amount presets */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(holding.currency === "USD"
+                      ? [50, 100, 300, 500]
+                      : [200, 500, 1000, 2000]
+                    ).map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setDcaAmountInput(String(amt))}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] border tabular-nums transition ${
+                          Number(dcaAmountInput) === amt
+                            ? "bg-white text-black border-white font-semibold"
+                            : "bg-[#15151B] border-white/10 text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        {sym}
+                        {amt}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Backtest preview */}
+                  {dcaBacktest && (
+                    <div className="rounded-xl bg-[#15151B] border border-white/[0.07] p-3 grid grid-cols-2 gap-2 text-[11px]">
+                      <div>
+                        <div className="text-zinc-500">普通每日定投</div>
+                        <div className="text-zinc-200 font-semibold tabular-nums mt-0.5">
+                          均价 {sym}
+                          {dcaBacktest.fixedAvgCost.toFixed(2)} (
+                          {dcaBacktest.fixedReturnPct >= 0 ? "+" : ""}
+                          {dcaBacktest.fixedReturnPct.toFixed(1)}%)
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-amber-300">
+                          {DCA_STRATEGY_META[dcaStrategy].shortLabel}
+                        </div>
+                        <div className="text-white font-semibold tabular-nums mt-0.5">
+                          均价 {sym}
+                          {dcaBacktest.smartAvgCost.toFixed(2)} (
+                          {dcaBacktest.smartReturnPct >= 0 ? "+" : ""}
+                          {dcaBacktest.smartReturnPct.toFixed(1)}%)
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    {dcaPlan && (
+                      <button
+                        type="button"
+                        onClick={() => setDcaEditing(false)}
+                        className="px-3.5 py-1.5 rounded-full text-xs text-zinc-300 bg-white/5 hover:bg-white/10"
+                      >
+                        取消
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={parsedDcaAmount <= 0}
+                      className="px-4 py-1.5 rounded-full text-xs font-semibold bg-white text-black hover:bg-zinc-200 disabled:opacity-40"
+                    >
+                      {dcaPlan ? "保存设置" : "开启每日定投"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           )}
 
           {detailTab === "HISTORY" && (
