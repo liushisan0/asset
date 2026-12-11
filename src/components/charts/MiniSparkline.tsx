@@ -21,7 +21,7 @@ export default function MiniSparkline({
   const slice = points.slice(-28);
 
   if (slice.length < 2) {
-    return <div className="w-24 h-8 bg-white/5 rounded" />;
+    return <div className="w-[68px] sm:w-24 h-[30px] sm:h-8 bg-white/5 rounded" />;
   }
 
   const values = slice.map((p) => p.value);
@@ -62,10 +62,8 @@ export default function MiniSparkline({
 
   return (
     <svg
-      width={w}
-      height={h}
       viewBox={`0 0 ${w} ${h}`}
-      className="overflow-visible shrink-0"
+      className="w-[68px] sm:w-[96px] h-[30px] sm:h-[34px] overflow-visible shrink-0"
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">

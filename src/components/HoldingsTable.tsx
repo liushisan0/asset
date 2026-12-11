@@ -373,10 +373,10 @@ export default function HoldingsTable({
               <div
                 key={holding.id}
                 onClick={() => onSelectHolding(item)}
-                className="flex items-center justify-between gap-3 py-3.5 px-1.5 hover:bg-white/[0.03] rounded-xl transition cursor-pointer group"
+                className="flex items-center justify-between gap-2 sm:gap-3 py-3.5 px-1 sm:px-1.5 hover:bg-white/[0.03] active:bg-white/[0.06] rounded-xl transition cursor-pointer group"
               >
                 {/* Left: Circular Brand Icon + Symbol + Name / Position P&L */}
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                   <AssetIcon
                     symbol={holding.symbol}
                     name={holding.name}
@@ -436,8 +436,12 @@ export default function HoldingsTable({
                   </div>
                 </div>
 
-                {/* Middle: Trend IQ Gradient Sparkline */}
-                <div className="hidden xs:flex sm:flex items-center justify-center px-1">
+                {/* Middle: Gradient Sparkline */}
+                <div
+                  className={`${
+                    selectedCategory === "HOLDINGS" ? "hidden sm:flex" : "flex"
+                  } items-center justify-center px-0.5 sm:px-1`}
+                >
                   <MiniSparkline
                     points={holding.priceHistory}
                     colorMode={colorMode}
@@ -452,7 +456,7 @@ export default function HoldingsTable({
                     selectedCategory === "HOLDINGS"
                       ? "block"
                       : "hidden md:block"
-                  } text-right tabular-nums min-w-[96px]`}
+                  } text-right tabular-nums min-w-[76px] sm:min-w-[96px]`}
                 >
                   <div className="text-xs font-medium text-zinc-200">
                     {hasPosition
@@ -488,7 +492,7 @@ export default function HoldingsTable({
                 </div>
 
                 {/* Right: Bold Rolling Price + Tinted % Pill */}
-                <div className="text-right tabular-nums shrink-0 min-w-[100px]">
+                <div className="text-right tabular-nums shrink-0 min-w-[82px] sm:min-w-[100px]">
                   <div className="text-[15px] font-bold text-zinc-100">
                     {isCash ? (
                       formatMoney(

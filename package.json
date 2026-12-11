@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.1.1",
     "@capacitor/status-bar": "^9.0.2",
     "lightweight-charts": "^4.2.1",

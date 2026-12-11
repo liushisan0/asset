@@ -25,6 +25,7 @@ import {
   getTrendColorClass,
   recomputeHoldingFromLedger,
 } from "@/lib/finance";
+import { App as CapApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { isNativeApp } from "@/lib/httpClient";
 import { requestLiveQuotes } from "@/lib/quotesService";
@@ -1051,6 +1052,40 @@ export default function TerminalDashboardPage() {
     settingsOpen,
   ]);
 
+  const modalStateRef = useRef({
+    globalSearchOpen,
+    editingHoldingId,
+    selectedHoldingId,
+    syncOpen,
+    settingsOpen,
+    activeTab,
+  });
+  modalStateRef.current = {
+    globalSearchOpen,
+    editingHoldingId,
+    selectedHoldingId,
+    syncOpen,
+    settingsOpen,
+    activeTab,
+  };
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const listenerPromise = CapApp.addListener("backButton", () => {
+      const s = modalStateRef.current;
+      if (s.globalSearchOpen) setGlobalSearchOpen(false);
+      else if (s.editingHoldingId) setEditingHoldingId(null);
+      else if (s.selectedHoldingId) setSelectedHoldingId(null);
+      else if (s.syncOpen) setSyncOpen(false);
+      else if (s.settingsOpen) setSettingsOpen(false);
+      else if (s.activeTab === "ANALYTICS") setActiveTab("HOME");
+      else void CapApp.minimizeApp();
+    });
+    return () => {
+      void listenerPromise.then((h) => h.remove());
+    };
+  }, []);
+
   const accountBreakdown = useMemo(() => {
     const map = new Map<string, { value: number; count: number }>();
     for (const item of summary.computedHoldings) {
@@ -1133,7 +1168,7 @@ export default function TerminalDashboardPage() {
           </div>
 
           {/* Center: Clean App Title */}
-          <div className="flex flex-col items-center">
+          <div className="flex flex-col items-center min-w-0 px-1">
             <div className="flex items-center gap-1.5">
               <span className="text-[17px] font-semibold tracking-tight text-white">
                 资产总览
@@ -1149,7 +1184,7 @@ export default function TerminalDashboardPage() {
                 }
               />
             </div>
-            <span className="text-[10px] text-zinc-500 tabular-nums">
+            <span className="text-[10px] text-zinc-500 tabular-nums max-w-[170px] sm:max-w-none truncate">
               {authUser ? `@${authUser.username}` : "本地"} ·{" "}
               {wsLive ? "WS 推流" : state.baseCurrency} · USD/CNY{" "}
               {state.fxRates.USD_CNY}
@@ -1273,12 +1308,12 @@ export default function TerminalDashboardPage() {
           <>
             {/* Hero Market Value & Trend Line */}
             <section className="space-y-3">
-              <div className="flex items-end justify-between gap-3">
-                <div>
+              <div className="flex flex-wrap items-end justify-between gap-2.5">
+                <div className="min-w-0">
                   <div className="text-xs text-zinc-400 font-medium">
                     市值 ({state.baseCurrency})
                   </div>
-                  <div className="text-4xl sm:text-[42px] font-bold tracking-tight text-white mt-0.5 tabular-nums leading-tight">
+                  <div className="text-[34px] sm:text-[42px] font-bold tracking-tight text-white mt-0.5 tabular-nums leading-tight">
                     <RollingNumber
                       value={summary.totalMarketValue}
                       prefix={CURRENCY_SYMBOL[state.baseCurrency]}
@@ -1413,11 +1448,11 @@ export default function TerminalDashboardPage() {
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-3 text-xs">
-              <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-4">
-                <div className="text-zinc-500">累计浮盈</div>
+            <div className="grid grid-cols-3 gap-2 sm:gap-3 text-xs">
+              <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-3 sm:p-4">
+                <div className="text-zinc-500 text-[11px] sm:text-xs">累计浮盈</div>
                 <div
-                  className={`text-base font-bold mt-1 tabular-nums ${getTrendColorClass(
+                  className={`text-sm sm:text-base font-bold mt-1 tabular-nums truncate ${getTrendColorClass(
                     summary.totalUnrealizedPnl,
                     state.colorMode
                   )}`}
@@ -1430,10 +1465,10 @@ export default function TerminalDashboardPage() {
                   )}
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-4">
-                <div className="text-zinc-500">股息 / 利息</div>
+              <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-3 sm:p-4">
+                <div className="text-zinc-500 text-[11px] sm:text-xs">股息 / 利息</div>
                 <div
-                  className={`text-base font-bold mt-1 tabular-nums ${getTrendColorClass(
+                  className={`text-sm sm:text-base font-bold mt-1 tabular-nums truncate ${getTrendColorClass(
                     summary.totalDividends,
                     state.colorMode
                   )}`}
@@ -1447,10 +1482,10 @@ export default function TerminalDashboardPage() {
                   )}
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-4">
-                <div className="text-zinc-500">汇兑损益</div>
+              <div className="rounded-2xl bg-[#0D0D11] border border-white/10 p-3 sm:p-4">
+                <div className="text-zinc-500 text-[11px] sm:text-xs">汇兑损益</div>
                 <div
-                  className={`text-base font-bold mt-1 tabular-nums ${getTrendColorClass(
+                  className={`text-sm sm:text-base font-bold mt-1 tabular-nums truncate ${getTrendColorClass(
                     summary.totalFxImpact,
                     state.colorMode
                   )}`}
