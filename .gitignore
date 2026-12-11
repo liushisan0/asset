@@ -1,8 +1,8 @@
-node_modules/
-.next/
-out/
-data/
-.api-mobile-backup/
+/node_modules/
+/.next/
+/out/
+/data/
+/.api-mobile-backup/
 android/app/src/main/assets/public/
 android/app/src/main/assets/capacitor.config.json
 android/app/src/main/res/xml/config.xml
