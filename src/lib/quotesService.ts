@@ -180,6 +180,7 @@ async function fetchTencentQuotes(
   const codes = Array.from(codeToItems.keys());
   const url = `https://qt.gtimg.cn/q=${codes.join(",")}`;
   const hkSession = getHkMarketSession();
+  const usSession = getUsMarketSession();
 
   try {
     const res = await universalRequest(url, {
@@ -228,6 +229,28 @@ async function fetchTencentQuotes(
         ) {
           price = Number(((bid1 + ask1) / 2).toFixed(4));
           sessionTag = hkSession === "PRE" ? "竞价 · " : "收市竞价 · ";
+        }
+      }
+
+      // During US extended / closed hours, parts[3] stays at regular close while bid1 (parts[9]) & ask1 (parts[19]) reflect live extended quotes
+      if (code.startsWith("us") && usSession !== "REGULAR" && parts.length >= 20) {
+        const bid1 = Number(parts[9]);
+        const ask1 = Number(parts[19]);
+        if (
+          Number.isFinite(bid1) &&
+          Number.isFinite(ask1) &&
+          bid1 > 0 &&
+          ask1 > 0 &&
+          Math.abs(bid1 - ask1) / bid1 < 0.03
+        ) {
+          const mid = Number(((bid1 + ask1) / 2).toFixed(4));
+          if (Math.abs(mid - price) > 1e-4) {
+            price = mid;
+            sessionTag =
+              usSession === "CLOSED"
+                ? "盘后 · "
+                : `${SESSION_LABEL[usSession]} · `;
+          }
         }
       }
 
@@ -304,7 +327,11 @@ async function fetchSinaExtendedQuotes(
       if (matched.length === 0) continue;
 
       if (code.startsWith("gb_") && parts.length >= 4) {
-        const price = Number(parts[1]);
+        const regularPrice = Number(parts[1]);
+        const extPrice = parts.length >= 22 ? Number(parts[21]) : NaN;
+        const hasExtPrice = Number.isFinite(extPrice) && extPrice > 0;
+        const useExtPrice = usSession !== "REGULAR" && hasExtPrice;
+        const price = useExtPrice ? extPrice : regularPrice;
         const pct = Number(parts[2]);
         const rawPrev = Number(parts[26]);
         if (!Number.isFinite(price) || price <= 0) continue;
@@ -312,11 +339,19 @@ async function fetchSinaExtendedQuotes(
         const prevClose =
           Number.isFinite(rawPrev) && rawPrev > 0
             ? rawPrev
-            : Number.isFinite(pct) && pct !== -100
-            ? Number((price / (1 + pct / 100)).toFixed(4))
+            : Number.isFinite(pct) && pct !== -100 && Number.isFinite(regularPrice) && regularPrice > 0
+            ? Number((regularPrice / (1 + pct / 100)).toFixed(4))
             : price;
-        const timePart = (parts[3] || "").trim().slice(0, 16);
-        const sessionLabel = SESSION_LABEL[usSession];
+        const extTimePart = (parts[24] || "").trim();
+        const timePart =
+          useExtPrice && extTimePart
+            ? extTimePart
+            : (parts[3] || "").trim().slice(0, 16);
+        const sessionLabel = useExtPrice
+          ? usSession === "CLOSED"
+            ? "盘后"
+            : SESSION_LABEL[usSession]
+          : SESSION_LABEL[usSession];
 
         for (const item of matched) {
           result.set(item.id, {
@@ -677,7 +712,7 @@ export async function fetchQuotesDirectly(
         tencent?.prevClose ?? yahoo?.prevClose ?? sina?.prevClose;
 
       if (isExtended) {
-        // In OVERNIGHT (20:00-04:00 ET), prefer Yahoo overnight if available, else Sina (which tracks 23h/night ticks), else Yahoo post/pre
+        // In OVERNIGHT (20:00-04:00 ET), prefer Yahoo overnight if available, else Sina (extended price parts[21]), else Yahoo post/pre, else Tencent bid/ask
         if (
           usSession === "OVERNIGHT" &&
           yahoo?.session === "OVERNIGHT" &&
@@ -690,6 +725,14 @@ export async function fetchQuotesDirectly(
             prevClose: basePrevClose ?? yahoo.prevClose,
             updatedAt: `夜盘 ${formatEpochTime(yahoo.timestampSec)} (Yahoo)`,
             source: "Yahoo",
+          };
+          continue;
+        }
+
+        if (sina && sina.price > 0) {
+          quotes[item.id] = {
+            ...sina,
+            prevClose: basePrevClose ?? sina.prevClose,
           };
           continue;
         }
@@ -712,7 +755,10 @@ export async function fetchQuotesDirectly(
           };
           continue;
         }
+      }
 
+      // When market is CLOSED (e.g. weekend), prefer Sina extended price or Yahoo's freshest extended session price
+      if (usSession === "CLOSED") {
         if (sina && sina.price > 0) {
           quotes[item.id] = {
             ...sina,
@@ -720,10 +766,6 @@ export async function fetchQuotesDirectly(
           };
           continue;
         }
-      }
-
-      // When market is CLOSED (e.g. weekend), prefer Yahoo's freshest extended session price or Sina if different from regular close
-      if (usSession === "CLOSED") {
         if (yahoo && yahoo.session !== "REGULAR" && yahoo.price > 0) {
           quotes[item.id] = {
             id: item.id,
@@ -737,22 +779,13 @@ export async function fetchQuotesDirectly(
           };
           continue;
         }
-        if (
-          sina &&
-          sina.price > 0 &&
-          (!tencent || Math.abs(sina.price - tencent.price) > 1e-4)
-        ) {
-          quotes[item.id] = {
-            ...sina,
-            prevClose: basePrevClose ?? sina.prevClose,
-          };
-          continue;
-        }
       }
 
-      // Regular hours or fallback
+      // Regular hours or fallback (Tencent -> Sina -> Yahoo)
       if (tencent) {
         quotes[item.id] = tencent;
+      } else if (sina) {
+        quotes[item.id] = sina;
       } else if (yahoo) {
         quotes[item.id] = {
           id: item.id,
@@ -764,8 +797,6 @@ export async function fetchQuotesDirectly(
           )} (Yahoo)`,
           source: "Yahoo",
         };
-      } else if (sina) {
-        quotes[item.id] = sina;
       }
       continue;
     }
