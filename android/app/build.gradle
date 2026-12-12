@@ -7,15 +7,28 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.isInteger() ? System.getenv("GITHUB_RUN_NUMBER").toInteger() : 10
+def signingKeystore = file("asset-signing.jks")
+
 android {
     namespace = "com.assetterminal.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    signingConfigs {
+        if (signingKeystore.exists()) {
+            fixed {
+                storeFile signingKeystore
+                storePassword "assetterminal"
+                keyAlias "asset"
+                keyPassword "assetterminal"
+            }
+        }
+    }
     defaultConfig {
         applicationId "com.assetterminal.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.0.1"
+        versionCode ciRunNumber
+        versionName "1.0.${ciRunNumber}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -24,7 +37,15 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (signingKeystore.exists()) {
+                signingConfig signingConfigs.fixed
+            }
+        }
         release {
+            if (signingKeystore.exists()) {
+                signingConfig signingConfigs.fixed
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
