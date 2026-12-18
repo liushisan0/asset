@@ -620,10 +620,114 @@ async function fetchCryptoQuote(
 
 let cachedFx: { data: FXRates; expiresAt: number } | null = null;
 
+async function fetchSinaFXRates(): Promise<FXRates | null> {
+  try {
+    const res = await universalRequest(
+      "https://hq.sinajs.cn/list=fx_susdcny,fx_susdhkd,fx_shkdcny",
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Referer: "https://finance.sina.com.cn",
+        },
+        timeoutMs: 4000,
+        responseType: "arraybuffer",
+      }
+    );
+    if (!res.ok) return null;
+
+    const buf = await res.arrayBuffer();
+    const text = new TextDecoder("gbk").decode(buf);
+    const rates: Record<string, number> = {};
+
+    for (const rawLine of text.split(";")) {
+      const line = rawLine.trim();
+      const eqIdx = line.indexOf("=");
+      if (eqIdx === -1) continue;
+      const code = line
+        .slice(0, eqIdx)
+        .trim()
+        .replace(/^var\s+hq_str_/, "")
+        .replace(/^hq_str_/, "");
+      const payload = line.slice(eqIdx + 1).replace(/^"|"$/g, "");
+      if (!payload) continue;
+      const parts = payload.split(",");
+      const val = Number(parts[1]);
+      if (Number.isFinite(val) && val > 0) {
+        rates[code] = val;
+      }
+    }
+
+    const usdCny = rates["fx_susdcny"];
+    const usdHkd = rates["fx_susdhkd"];
+    if (!usdCny || !usdHkd) return null;
+
+    const hkdCny = rates["fx_shkdcny"] || usdCny / usdHkd;
+    return {
+      USD_CNY: Number(usdCny.toFixed(4)),
+      USD_HKD: Number(usdHkd.toFixed(4)),
+      HKD_CNY: Number(hkdCny.toFixed(4)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchTencentFXRates(): Promise<FXRates | null> {
+  try {
+    const res = await universalRequest(
+      "https://qt.gtimg.cn/q=whUSDCNY,whUSDHKD,whHKDCNY",
+      {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        timeoutMs: 4000,
+        responseType: "arraybuffer",
+      }
+    );
+    if (!res.ok) return null;
+
+    const buf = await res.arrayBuffer();
+    const text = new TextDecoder("gbk").decode(buf);
+    const rates: Record<string, number> = {};
+
+    for (const rawLine of text.split(";")) {
+      const line = rawLine.trim();
+      const eqIdx = line.indexOf("=");
+      if (eqIdx === -1) continue;
+      const code = line.slice(0, eqIdx).trim().replace(/^v_/, "");
+      const payload = line.slice(eqIdx + 1).replace(/^"|"$/g, "");
+      const parts = payload.split("~");
+      const val = Number(parts[3]);
+      if (Number.isFinite(val) && val > 0) {
+        rates[code] = val;
+      }
+    }
+
+    const usdCny = rates["whUSDCNY"];
+    const usdHkd = rates["whUSDHKD"];
+    if (!usdCny || !usdHkd) return null;
+
+    const hkdCny = rates["whHKDCNY"] || usdCny / usdHkd;
+    return {
+      USD_CNY: Number(usdCny.toFixed(4)),
+      USD_HKD: Number(usdHkd.toFixed(4)),
+      HKD_CNY: Number(hkdCny.toFixed(4)),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchFXRates(): Promise<FXRates | null> {
   if (cachedFx && Date.now() < cachedFx.expiresAt) {
     return cachedFx.data;
   }
+
+  const liveFx =
+    (await fetchSinaFXRates()) ?? (await fetchTencentFXRates());
+  if (liveFx) {
+    cachedFx = { data: liveFx, expiresAt: Date.now() + 1500 };
+    return liveFx;
+  }
+
   try {
     const res = await universalRequest("https://open.er-api.com/v6/latest/USD", {
       timeoutMs: 5000,
@@ -641,7 +745,7 @@ async function fetchFXRates(): Promise<FXRates | null> {
       USD_HKD: Number(usdHkd.toFixed(4)),
       HKD_CNY: Number((usdCny / usdHkd).toFixed(4)),
     };
-    cachedFx = { data: fx, expiresAt: Date.now() + 5 * 60 * 1000 };
+    cachedFx = { data: fx, expiresAt: Date.now() + 60 * 1000 };
     return fx;
   } catch {
     return cachedFx?.data ?? null;
